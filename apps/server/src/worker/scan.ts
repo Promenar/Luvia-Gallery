@@ -20,6 +20,7 @@ type Options = {
   log?: (level: 'info' | 'warn', message: string, ctx: Record<string, string>) => void;
 };
 type Candidate = { relative: string; size: number; mtime: number; mtimeMs: number; dev: string; ino: string; movedId: string | null; fromPath?: string };
+type IndexedIdentity = { dev: string | null; ino: string | null; missing_at_ms: number | null };
 type ScanResult = { added: number; removed: number; errors: number };
 type ScanRun = ScanResult & { library_id: string; marker: string; complete: number };
 const imageExt = new Set(['.jpg','.jpeg','.png','.gif','.webp','.avif','.heic','.heif','.tif','.tiff','.bmp']);
@@ -172,6 +173,31 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
     errorKinds.set(`${stage}:${code}`, (errorKinds.get(`${stage}:${code}`) ?? 0) + 1);
   };
   const sidecar = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='file_watch_index'").get();
+  const stableBtrfsMount = !initialMount.changed && initialMount.identity?.startsWith('["btrfs",');
+  const folderAtPath = db.prepare('SELECT dev,ino,missing_at_ms FROM folders WHERE path=? AND library_id=?');
+  const indexedRoot = stableBtrfsMount ? folderAtPath.get(virtualPath(library.id, ''), library.id) as IndexedIdentity | undefined : undefined;
+  const rootDev = rootIdentity.dev.toString();
+  const rootIno = rootIdentity.ino.toString();
+  let oldDev: string | null | undefined;
+  const isDeviceDrift = (before: IndexedIdentity, current: { dev: string; ino: string }): boolean => {
+    // 只对同一 Btrfs 挂载上的同路径对象补记设备号，文件与目录的移动仍使用完整身份。
+    if (!indexedRoot?.dev || indexedRoot.ino !== rootIno || indexedRoot.missing_at_ms !== null ||
+        !before.dev || before.dev === '0' || before.dev === current.dev || before.missing_at_ms !== null ||
+        !before.ino || before.ino === '0' || before.ino !== current.ino || current.dev !== rootDev) return false;
+    if (oldDev === undefined) {
+      const devices = new Set<string>();
+      // 根行可能已被中断的扫描更新，只有索引中恰好一个旧设备号时才能恢复。
+      for (const table of sidecar ? ['folder_watch_index', 'file_watch_index'] : ['folders', 'files']) {
+        const rows = db.prepare(`SELECT DISTINCT dev FROM ${table} WHERE library_id=? AND dev IS NOT NULL AND ino IS NOT NULL AND dev<>? LIMIT 2`)
+          .pluck().all(library.id, rootDev) as string[];
+        for (const device of rows) devices.add(device);
+      }
+      const [onlyDevice] = devices;
+      oldDev = devices.size === 1 && (indexedRoot.dev === rootDev || indexedRoot.dev === onlyDevice) ? onlyDevice! : null;
+    }
+    return oldDev === before.dev;
+  };
+  const repairFileDevice = db.prepare('UPDATE files SET scan_marker=?,dev=? WHERE id=?');
   const identity = db.prepare(sidecar
     ? 'SELECT f.id,f.relative_path FROM file_watch_index w JOIN files f ON f.id=w.file_id WHERE w.library_id=? AND w.dev=? AND w.ino=? LIMIT 2'
     : 'SELECT id,relative_path FROM files WHERE library_id=? AND dev=? AND ino=? LIMIT 2');
@@ -260,6 +286,23 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
           if (byPath.scan_marker !== marker) markSeen.run(marker, byPath.id);
           continue;
         }
+        const kind = typeOf(file.relative)!;
+        const folder = virtualPath(library.id, parentOfDirectory(file.relative));
+        const name = path.posix.basename(file.relative);
+        const mime = lookup(file.relative) || 'application/octet-stream';
+        if (allowDefer && byPath && !file.movedId && byPath.missing_at_ms === null
+          && byPath.size === file.size && byPath.modified_at === file.mtime && byPath.mtime_ms === file.mtimeMs
+          && byPath.name === name && byPath.folder === folder && byPath.mime === mime && byPath.media_type === kind
+          && !(jobId && pendingMove.get(byPath.id))) {
+          if (byPath.dev === file.dev && byPath.ino === file.ino) {
+            if (byPath.scan_marker !== marker) markSeen.run(marker, byPath.id);
+            continue;
+          }
+          if (isDeviceDrift(byPath, file)) {
+            repairFileDevice.run(marker, file.dev, byPath.id);
+            continue;
+          }
+        }
         let moved = file.movedId ? db.prepare('SELECT id,missing_at_ms FROM files WHERE id=? AND library_id=? AND dev=? AND ino=? AND (scan_marker IS NULL OR scan_marker<>?)').get(file.movedId, library.id, file.dev, file.ino, marker) as { id: string; missing_at_ms: number | null } | undefined : undefined;
         if (allowDefer && ((byPath?.missing_at_ms ?? null) !== null || (moved?.missing_at_ms ?? null) !== null ||
           (byPath?.dev && byPath.ino && (byPath.dev !== file.dev || byPath.ino !== file.ino)))) {
@@ -276,23 +319,12 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
           expiryChange(file.fromPath ?? old.relative_path, false, moved.id);
           removeFile(moved.id); result.removed++; moved = undefined;
         }
-        const kind = typeOf(file.relative)!;
-        const dirname = path.posix.dirname(file.relative);
-        const folder = virtualPath(library.id, dirname === '.' ? '' : dirname);
-        const mime = lookup(file.relative) || 'application/octet-stream';
-        if (allowDefer && byPath && !file.movedId && byPath.missing_at_ms === null && byPath.dev === file.dev && byPath.ino === file.ino
-          && byPath.size === file.size && byPath.modified_at === file.mtime && byPath.mtime_ms === file.mtimeMs
-          && byPath.name === path.posix.basename(file.relative) && byPath.folder === folder && byPath.mime === mime && byPath.media_type === kind
-          && !(jobId && pendingMove.get(byPath.id))) {
-          if (byPath.scan_marker !== marker) markSeen.run(marker, byPath.id);
-          continue;
-        }
         const preferred = mediaId(library.id, file.relative);
         const id = byPath?.id ?? moved?.id ?? (existing.get(preferred) ? randomUUID() : preferred);
         const before = db.prepare('SELECT relative_path,size,modified_at,mtime_ms,missing_at_ms,dev,ino FROM files WHERE id=?').get(id) as { relative_path: string; size: number; modified_at: number; mtime_ms: number | null; missing_at_ms: number | null; dev: string | null; ino: string | null } | undefined;
         if (!before) result.added++;
         upsert.run({ id, library_id: library.id, relative_path: file.relative, folder,
-          name: path.posix.basename(file.relative), mime, media_type: kind,
+          name, mime, media_type: kind,
           size: file.size, mtime: file.mtime, marker, dev: file.dev, ino: file.ino, mtime_ms: file.mtimeMs });
         {
           const suppressed = hasChangedAncestor(parentOfDirectory(file.relative));
@@ -339,11 +371,15 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
       const resolved = await realpath(dir);
       if (!within(root, resolved)) throw new Error('目录越出媒体库');
       dirInfo = statFields(await stat(resolved, { bigint: true }));
+      if (!relativeDir && (dirInfo.dev !== rootDev || dirInfo.ino !== rootIno || (indexedRoot?.ino && indexedRoot.ino !== rootIno))) {
+        throw new Error('媒体库根目录身份发生冲突');
+      }
       if (relativeDir) {
         const target = virtualPath(library.id, relativeDir);
-        const present = db.prepare('SELECT dev,ino FROM folders WHERE path=? AND library_id=?').get(target, library.id) as { dev: string | null; ino: string | null } | undefined;
-        if (present?.dev && present.ino && (present.dev !== dirInfo.dev || present.ino !== dirInfo.ino)) throw new Error('目录身份发生冲突');
+        const present = folderAtPath.get(target, library.id) as IndexedIdentity | undefined;
         const candidates = folderIdentity.all(library.id, dirInfo.dev, dirInfo.ino) as { path: string; missing_at_ms: number | null }[];
+        if (present?.dev && present.ino && (present.dev !== dirInfo.dev || present.ino !== dirInfo.ino) &&
+            (candidates.length > 0 || !isDeviceDrift(present, dirInfo))) throw new Error('目录身份发生冲突');
         if (!present && candidates.length === 1 && candidates[0]!.path !== target && !isExpired(candidates[0]!.missing_at_ms)) {
           const previous = candidates[0]!; const oldRelative = previous.path.slice(library.id.length + 1);
           let oldStillPresent = false;

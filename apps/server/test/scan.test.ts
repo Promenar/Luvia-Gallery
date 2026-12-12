@@ -607,6 +607,79 @@ test('无变化的全量对账不重写文件与目录行，变化与删除仍�
   } finally { db.close(); await rm(root, { recursive: true, force: true }); }
 });
 
+test('同一 Btrfs 挂载设备号漂移时保留媒体身份和缩略图', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'luvia-scan-device-')); const db = openDatabase(':memory:');
+  try {
+    await mkdir(path.join(root, 'sub', 'nested'), { recursive: true });
+    await writeFile(path.join(root, 'top.jpg'), 'top');
+    await writeFile(path.join(root, 'sub', 'nested', 'a.jpg'), 'original');
+    db.prepare("INSERT INTO libraries(id,name,root) VALUES ('lib','照片',?)").run(root);
+    const mount = async () => JSON.stringify(['btrfs', '/dev/md2', '/video']);
+    const scan = () => scanLibrary(db, { id: 'lib', root }, { allowedRoots: [root], mount });
+    await scan();
+    db.prepare("UPDATE files SET cache_generation=7,thumb_ready=1,thumb_version=3,thumbhash='hash'").run();
+    const file = () => db.prepare("SELECT id,dev,ino,cache_generation,thumb_ready,thumb_version,thumbhash FROM files WHERE relative_path='sub/nested/a.jpg'").get() as { id: string; dev: string; ino: string };
+    const before = file();
+    db.prepare("INSERT INTO cache_entries(cache_key,relative_path,bytes,last_access_at,media_id) VALUES ('cache','thumb.jpg',1,1,?)").run(before.id);
+    const oldDev = before.dev === '57' ? '58' : '57';
+    // 复现故障现场，之前的扫描已更新根目录及部分子目录的设备号。
+    db.prepare("UPDATE folders SET dev=? WHERE path='lib/sub/nested'").run(oldDev);
+    db.prepare('UPDATE files SET dev=?').run(oldDev);
+    db.exec(`DELETE FROM library_changes;
+      CREATE TEMP TABLE device_writes(kind TEXT);
+      CREATE TEMP TRIGGER count_file_device_write AFTER UPDATE OF dev ON files BEGIN INSERT INTO device_writes VALUES ('file'); END;
+      CREATE TEMP TRIGGER count_folder_device_write AFTER UPDATE OF dev ON folders BEGIN INSERT INTO device_writes VALUES ('folder'); END;`);
+    const controller = new AbortController();
+    const actualRoot = await realpath(root);
+    const stopAfterRoot: typeof opendir = async (directory, options) => {
+      if (directory !== actualRoot) { controller.abort(); controller.signal.throwIfAborted(); }
+      return opendir(directory, options);
+    };
+    await assert.rejects(scanLibrary(db, { id: 'lib', root }, { allowedRoots: [root], mount, signal: controller.signal, openDir: stopAfterRoot }), { name: 'AbortError' });
+    assert.deepEqual(db.prepare("SELECT dev FROM files WHERE relative_path='top.jpg'").get(), { dev: before.dev });
+    assert.equal(file().dev, oldDev);
+    assert.deepEqual(await scan(), { added: 0, removed: 0, errors: 0 });
+    assert.deepEqual(file(), before);
+    assert.deepEqual(db.prepare('SELECT dev,ino FROM file_watch_index WHERE file_id=?').get(before.id), { dev: before.dev, ino: before.ino });
+    assert.deepEqual(db.prepare('SELECT DISTINCT dev FROM folder_watch_index').all(), [{ dev: before.dev }]);
+    assert.ok(db.prepare("SELECT 1 FROM cache_entries WHERE cache_key='cache' AND media_id=?").get(before.id));
+    assert.deepEqual(db.prepare('SELECT kind FROM library_changes').all(), []);
+    assert.deepEqual(await scan(), { added: 0, removed: 0, errors: 0 });
+    assert.deepEqual(db.prepare('SELECT kind FROM device_writes ORDER BY kind').all(), [{ kind: 'file' }, { kind: 'file' }, { kind: 'folder' }]);
+  } finally { db.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('设备号漂移不能覆盖换挂载、换 inode 或旧设备号不唯一的路径', async (t) => {
+  for (const conflict of ['挂载来源变化', '目录 inode 变化', '媒体 inode 变化', '旧设备号不唯一', '目录身份已被占用']) {
+    await t.test(conflict, async () => {
+      const root = await mkdtemp(path.join(tmpdir(), 'luvia-scan-device-conflict-')); const db = openDatabase(':memory:');
+      try {
+        await mkdir(path.join(root, 'sub'));
+        await writeFile(path.join(root, 'sub', 'a.jpg'), 'original');
+        await writeFile(path.join(root, 'b.jpg'), 'other');
+        db.prepare("INSERT INTO libraries(id,name,root) VALUES ('lib','照片',?)").run(root);
+        let source = '/dev/md2';
+        const scan = () => scanLibrary(db, { id: 'lib', root }, { allowedRoots: [root], mount: async () => JSON.stringify(['btrfs', source, '/video']) });
+        await scan();
+        const live = db.prepare("SELECT dev,ino FROM folders WHERE path='lib/sub'").get() as { dev: string; ino: string };
+        const oldDev = live.dev === '57' ? '58' : '57';
+        db.prepare("UPDATE folders SET dev=? WHERE path='lib/sub'").run(oldDev);
+        db.prepare("UPDATE files SET dev=? WHERE relative_path='sub/a.jpg'").run(oldDev);
+        if (conflict === '挂载来源变化') source = '/dev/md3';
+        if (conflict === '目录 inode 变化') db.prepare("UPDATE folders SET ino='1' WHERE path='lib/sub'").run();
+        if (conflict === '媒体 inode 变化') db.prepare("UPDATE files SET ino='1' WHERE relative_path='sub/a.jpg'").run();
+        if (conflict === '旧设备号不唯一') db.prepare("UPDATE files SET dev=? WHERE relative_path='b.jpg'").run(live.dev === '59' ? '60' : '59');
+        if (conflict === '目录身份已被占用') db.prepare("INSERT INTO folders(path,library_id,parent,name,dev,ino) VALUES ('lib/other','lib','lib','other',?,?)").run(live.dev, live.ino);
+        db.prepare('UPDATE files SET cache_generation=7,thumb_ready=1').run();
+        const files = () => db.prepare('SELECT id,dev,ino,missing_at_ms,cache_generation,thumb_ready FROM files ORDER BY id').all();
+        const before = files();
+        assert.deepEqual(await scan(), { added: 0, removed: 0, errors: 1 });
+        assert.deepEqual(files(), before);
+      } finally { db.close(); await rm(root, { recursive: true, force: true }); }
+    });
+  }
+});
+
 test('列出目录后文件消失不算读取错误，按缺失处理', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'luvia-scan-vanished-')); const db = openDatabase(':memory:');
   try {
