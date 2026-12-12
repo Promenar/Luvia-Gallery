@@ -4,7 +4,7 @@ import { findLegacyThumbnail } from '../core/legacy-thumbnail.ts';
 import { cacheKey, cachePath, type Variant } from '../core/media-cache.ts';
 import type { JobRow } from '../core/jobs.ts';
 import { readSettings } from '../core/settings.ts';
-import { NoVideoPacketsError, withThumbnailSlot } from './ffmpeg-slots.ts';
+import { NoVideoPacketsError, THUMBNAIL_INTERACTIVE_RESERVE, withThumbnailSlot } from './ffmpeg-slots.ts';
 import { generateMediaCache } from './media-cache.ts';
 import { withMediaGenerationLock } from './media-lock.ts';
 import { extractMetadataNow } from './metadata.ts';
@@ -16,8 +16,6 @@ import { isTransientSqliteError } from '../core/sqlite-errors.ts';
 
 /** 网格使用的两个尺寸；查看器大图（l）仍在打开时按需生成，避免全库生成占用过多缓存。 */
 export const BACKFILL_VARIANTS: Variant[] = [{ kind: 'thumb', size: 's' }, { kind: 'thumb', size: 'm' }];
-/** 全库生成时为浏览中的按需生成保留的缩略图并发数。 */
-const INTERACTIVE_RESERVE = 2;
 
 type Checkpoint = { lastId: string; total: number; done: number; generated: number; repaired: number; dimensions: number; failed: number; legacy: number };
 type Row = { id: string; size: number; modified_at: number; cache_generation: number; media_type: string; width: number | null; height: number | null; metadata_status: string; root: string; relative_path: string };
@@ -55,7 +53,7 @@ export async function processThumbnailBackfill(db: Database.Database, job: JobRo
     db.prepare('UPDATE jobs SET progress_total=?,checkpoint=? WHERE id=?').run(state.total, JSON.stringify(state), job.id);
   }
   const workers = readSettings(db).workers;
-  const concurrency = Math.max(1, workers.thumbnailConcurrency - INTERACTIVE_RESERVE);
+  const concurrency = Math.max(1, workers.thumbnailConcurrency - THUMBNAIL_INTERACTIVE_RESERVE);
   const chunk = Math.max(256, concurrency * 8);
   const rows = db.prepare(backfillRowsSql(!!options.libraryId))
     .all(...libraryArgs, state.lastId, chunk) as Row[];

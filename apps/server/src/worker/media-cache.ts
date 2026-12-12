@@ -44,9 +44,9 @@ async function rejectEmptyVideo(db: Database.Database, filename: string, options
 
 /**
  * 生成缓存文件。legacyInput 为已校验的 1.x 缩略图时，小尺寸缩略图直接从它缩放，不读原文件（原文件只做变化校验）。
- * 返回是否使用了 1.x 缩略图以及是否进行了不完整解码。
+ * 发布守卫在写事务中复查任务是否仍需执行，条件变化时丢弃临时输出。
  */
-export async function generateMediaCache(db: Database.Database, payload: unknown, options: { owner: string; cacheDir: string; allowedRoots: string[]; assertLease: () => void; signal?: AbortSignal; legacyInput?: string; preserveExisting?: boolean; replaceEmpty?: { dev: bigint; ino: bigint; mtimeNs: bigint } }): Promise<{ fromLegacy: boolean; partialDecode: boolean; keptExisting: boolean }> {
+export async function generateMediaCache(db: Database.Database, payload: unknown, options: { owner: string; cacheDir: string; allowedRoots: string[]; assertLease: () => void; signal?: AbortSignal; legacyInput?: string; preserveExisting?: boolean; replaceEmpty?: { dev: bigint; ino: bigint; mtimeNs: bigint }; shouldPublish?: () => boolean }): Promise<{ fromLegacy: boolean; partialDecode: boolean; keptExisting: boolean; skipped?: true }> {
   const task = Task.parse(payload);
   const row = db.prepare(`SELECT f.id,f.size,f.modified_at,f.cache_generation,f.mtime_ms,f.relative_path,f.media_type,f.width,f.height,f.duration_sec,l.root FROM files f
     JOIN libraries l ON l.id=f.library_id WHERE f.id=? AND l.enabled=1 AND f.missing_at_ms IS NULL`).get(task.mediaId) as
@@ -224,13 +224,17 @@ export async function generateMediaCache(db: Database.Database, payload: unknown
     const current = db.prepare('SELECT size,modified_at,cache_generation FROM files WHERE id=? AND missing_at_ms IS NULL').get(row.id) as { size: number; modified_at: number; cache_generation: number } | undefined;
     if (!current || current.size !== row.size || current.modified_at !== row.modified_at || current.cache_generation !== row.cache_generation) throw new Error('媒体已变化');
     const output = await stat(temp);
-    if (partialDecode) db.transaction(() => {
+    const skipped = { fromLegacy, partialDecode, keptExisting: false, skipped: true } as const;
+    if (partialDecode && !db.transaction(() => {
       options.signal?.throwIfAborted(); options.assertLease();
+      if (options.shouldPublish?.() === false) return false;
       recordPartialMediaWarning(db, row, task.variant);
-    }).immediate();
+      return true;
+    }).immediate()) return skipped;
     const keptExisting = db.transaction(() => {
       options.signal?.throwIfAborted();
       options.assertLease();
+      if (options.shouldPublish?.() === false) return undefined;
       if (!db.prepare('SELECT 1 FROM files WHERE id=? AND size=? AND modified_at=? AND cache_generation=? AND missing_at_ms IS NULL').get(row.id, row.size, row.modified_at, row.cache_generation)) throw new Error('媒体已变化');
       // 写事务阻止其它 worker 在校验租约与发布文件之间接管。
       let sameEmpty = false;
@@ -262,6 +266,6 @@ export async function generateMediaCache(db: Database.Database, payload: unknown
       if (task.variant.kind === 'preview') db.prepare('UPDATE files SET has_preview=1 WHERE id=? AND size=? AND modified_at=? AND cache_generation=?').run(row.id, row.size, row.modified_at, row.cache_generation);
       return false;
     }).immediate();
-    return { fromLegacy, partialDecode, keptExisting };
+    return keptExisting === undefined ? skipped : { fromLegacy, partialDecode, keptExisting };
   } finally { await unlink(temp).catch(() => {}); await unlink(frame).catch(() => {}); await unlink(decoded).catch(() => {}); }
 }

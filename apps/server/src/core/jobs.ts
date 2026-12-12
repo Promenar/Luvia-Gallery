@@ -42,15 +42,20 @@ export class JobQueue {
         WHERE dedupe_key>='hls:' AND dedupe_key<'hls;' AND status IN ('queued','running','paused') AND status='queued'
         ORDER BY created_at,id LIMIT 1`).get() as (Omit<JobRow, 'leaseToken'> & { created_at: number }) | undefined : undefined;
       const interactive = waiting && hls ? (preferHls ? hls : waiting) : waiting ?? hls;
+      // 自动补齐在批次内并行，多个媒体库共用一个作业槽。
       const job = interactive ?? this.db.prepare(`SELECT id,type,checkpoint,payload FROM jobs WHERE status='queued'
         AND (type<>'metadata' OR NOT EXISTS (SELECT 1 FROM jobs active WHERE active.type='metadata' AND active.status='running'
           AND (json_extract(active.payload,'$.libraryId') IS NULL OR json_extract(jobs.payload,'$.libraryId') IS NULL
             OR json_extract(active.payload,'$.libraryId')=json_extract(jobs.payload,'$.libraryId'))))
+        AND (COALESCE(dedupe_key,'') NOT GLOB 'thumbnail-auto:*' OR NOT EXISTS (
+          SELECT 1 FROM jobs active INDEXED BY jobs_lease WHERE active.status='running' AND active.dedupe_key GLOB 'thumbnail-auto:*'))
         AND (?=1 OR type<>'previews' OR (COALESCE(dedupe_key,'') NOT LIKE 'media:%' AND COALESCE(dedupe_key,'') NOT LIKE 'hls:%'))
         AND (?=1 OR type<>'previews' OR COALESCE(dedupe_key,'') LIKE 'media:%' OR COALESCE(dedupe_key,'') LIKE 'hls:%')
         ORDER BY CASE
           WHEN dedupe_key LIKE 'hls:%' THEN 0
-          WHEN dedupe_key LIKE 'media:%' THEN 1 WHEN type IN ('metadata','previews') THEN 3 ELSE 2 END,created_at,id LIMIT 1`)
+          WHEN dedupe_key LIKE 'media:%' THEN 1
+          WHEN type IN ('metadata','previews') OR dedupe_key GLOB 'thumbnail-auto:*' THEN 3 ELSE 2 END,
+          created_at,CASE WHEN dedupe_key GLOB 'thumbnail-auto:*' THEN 1 ELSE 0 END,id LIMIT 1`)
         .get(allowMedia ? 1 : 0, pendingMedia ? 0 : 1) as Omit<JobRow, 'leaseToken'> | undefined;
       if (!job) return null;
       if (this.leases.has(job.id)) throw new Error('作业队列实例不可重复领取相同作业');

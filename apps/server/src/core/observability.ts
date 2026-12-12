@@ -22,6 +22,10 @@ function parseLine(line: string, source: 'api' | 'worker'): Entry | null {
       const value = raw.ctx?.[key];
       if (typeof value === 'number' || typeof value === 'string' && value.length <= 200) ctx[key] = value;
     }
+    for (const key of ['elapsedMs', 'queueMs', 'mediaMs', 'cacheMs', 'librariesMs', 'jobsMs']) {
+      const value = raw.ctx?.[key];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) ctx[key] = value;
+    }
     return LogEntry.parse({ ts: new Date(raw.time ?? Date.now()).toISOString(), level, source,
       msg: typeof raw.msg === 'string' ? raw.msg.slice(0, 240) : '', ctx: Object.keys(ctx).length ? ctx : null });
   } catch { return null; }

@@ -784,6 +784,19 @@ export function openDatabase(filename: string, options: { readonly?: boolean; bo
         }
         // 时间线按修改时间分桶：无筛选时只读这个部分覆盖索引
         if (fileColumns.has('modified_at') && fileColumns.has('missing_at_ms')) db.exec('CREATE INDEX IF NOT EXISTS files_present_modified ON files(modified_at) WHERE missing_at_ms IS NULL');
+        // 管理统计读取覆盖索引，任务列表和待补缩略图按索引顺序读取；增量索引保留 v39 兼容性。
+        if (['library_id', 'missing_at_ms', 'media_type', 'thumb_ready'].every((name) => fileColumns.has(name))) {
+          if (fileColumns.has('metadata_status') && fileColumns.has('has_preview')) {
+            db.exec('CREATE INDEX IF NOT EXISTS files_overview ON files(library_id,missing_at_ms,media_type,thumb_ready,metadata_status,has_preview)');
+          }
+          db.exec(`CREATE INDEX IF NOT EXISTS files_thumb_missing ON files(library_id,id)
+            WHERE thumb_ready=0 AND missing_at_ms IS NULL AND media_type IN ('image','video')`);
+        }
+        db.exec('CREATE INDEX IF NOT EXISTS cache_overview_bytes ON cache_entries(bytes)');
+        const jobColumns = db.pragma('table_info(jobs)') as { name: string }[];
+        if (jobColumns.some(({ name }) => name === 'created_at')) {
+          db.exec("CREATE INDEX IF NOT EXISTS jobs_overview_order ON jobs(CASE WHEN status IN ('running','queued') THEN 0 ELSE 1 END,created_at DESC,id DESC)");
+        }
         const timezone = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
         const previous = db.prepare("SELECT value FROM settings WHERE key='timeline.timezone'").get() as { value: string } | undefined;
         if (previous && previous.value !== timezone) {

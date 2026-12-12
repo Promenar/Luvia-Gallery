@@ -13,6 +13,7 @@ import { pruneCache } from './cache-prune.ts';
 import { readSettings } from '../core/settings.ts';
 import { processMetadataBatch } from './metadata.ts';
 import { processThumbnailBackfill } from './thumbnail-backfill.ts';
+import { enqueueAutoThumbnails, processAutoThumbnails } from './auto-thumbnail.ts';
 import { cacheKey, cachePath, cancelUnobservedMediaTask, enqueueMediaTask } from '../core/media-cache.ts';
 import type { Variant } from '../core/media-cache.ts';
 import { classifyMediaFailure, clearMediaFailure, mediaIgnored, recordMediaFailure, recordUnindexedCacheFailure } from '../core/media-failures.ts';
@@ -24,8 +25,8 @@ import { finishWatchReconcile } from './watch-reconcile-queue.ts';
 import { isTransientSqliteError, renewLease } from '../core/sqlite-errors.ts';
 
 export type WorkerOptions = { owner: string; allowedRoots: string[]; legacyDir: string; systemRoots: string[]; configuredMediaRoots?: string[]; cacheDir?: string; signal?: AbortSignal; hlsIdleMs?: number; log?: (level: 'info' | 'warn', message: string, ctx: Record<string, string>) => void };
-/** dimensionsOnly 只出现在已下线的“补全照片宽高”作业的历史记录里。 */
-type Payload = { libraryId?: string | null; dimensionsOnly?: boolean; recovery?: boolean; recoveryIds?: string[]; preserveUnindexed?: boolean; legacyImportId?: string; mediaId?: string; hlsSessionId?: string; sourceSize?: number; sourceModified?: number; sourceGeneration?: number; variant?: Variant };
+/** dimensionsOnly 保留历史作业语义，并让旧版工作进程安全结束新的自动补齐作业。 */
+type Payload = { libraryId?: string | null; dimensionsOnly?: boolean; recovery?: boolean; recoveryIds?: string[]; preserveUnindexed?: boolean; legacyImportId?: string; autoThumbnailScanId?: string; mediaId?: string; hlsSessionId?: string; sourceSize?: number; sourceModified?: number; sourceGeneration?: number; variant?: Variant };
 /** SQLite 暂时繁忙（锁等待超时），稍后重试即可恢复。 */
 export { isTransientSqliteError };
 const now = () => Math.floor(Date.now() / 1000);
@@ -122,6 +123,7 @@ export async function runNextJob(db: Database.Database, options: WorkerOptions):
           if (!queue.finish(job.id, result)) throw new Error('作业租约已失效');
           finishWatchReconcile(db, job.id, true);
           enqueueMetadata(db, library.id);
+          enqueueAutoThumbnails(db, library.id, job.id);
           publishScanChanges(db, job.id, library.id, true);
           if (payload.legacyImportId) {
             const other = db.prepare("SELECT count(*) AS n FROM jobs WHERE type='scan' AND json_extract(payload,'$.legacyImportId')=? AND status<>'succeeded'")
@@ -165,6 +167,10 @@ export async function runNextJob(db: Database.Database, options: WorkerOptions):
     } else if (job.type === 'previews' && payload.hlsSessionId) {
       const result = await generateHls(db, payload.hlsSessionId, job.id, { owner: options.owner, cacheDir: options.cacheDir ?? path.resolve(process.env.CACHE_DIR ?? 'cache'), allowedRoots: options.allowedRoots, assertLease, signal: controller.signal, idleMs: options.hlsIdleMs });
       if (!queue.finish(job.id, result)) throw new Error('作业租约已失效');
+    } else if (job.type === 'thumbnails' && payload.autoThumbnailScanId) {
+      if (!payload.libraryId) throw new Error('自动补齐缩略图缺少媒体库');
+      await processAutoThumbnails(db, queue, job, { owner: options.owner, cacheDir: options.cacheDir ?? path.resolve(process.env.CACHE_DIR ?? 'cache'),
+        allowedRoots: options.allowedRoots, libraryId: payload.libraryId, scanId: payload.autoThumbnailScanId, assertLease, signal: controller.signal });
     } else if (job.type === 'thumbnails' && !payload.mediaId && payload.dimensionsOnly) {
       // “补全照片宽高”已下线（宽高由后台拍摄信息读取写入）；重试其历史作业时直接结束，不改为生成全库缩略图
       if (!queue.finish(job.id, { queued: 0 })) throw new Error('作业租约已失效');

@@ -29,6 +29,7 @@ import { FolderReader } from '../core/folder-reader.ts';
 import { pathAllowed, secureMediaPath, virtualPath } from '../core/paths.ts';
 import { findLegacyThumbnail } from '../core/legacy-thumbnail.ts';
 import { sendFile } from './binary.ts';
+import { AdminOverviewReader, logQueryTiming } from './admin-overview.ts';
 import { jobView, publishJob } from '../core/job-view.ts';
 import type { JobRecord } from '../core/job-view.ts';
 import { detectMounts } from '../core/mounts.ts';
@@ -98,6 +99,8 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
   const queries = new QueryExecutor(db);
   const media = new MediaReader(db, queries);
   const observability = new Observability(db);
+  const overview = new AdminOverviewReader(db, queries, observability);
+  const logJobsTiming = logQueryTiming(observability, '/api/v2/admin/jobs', 'admin_jobs', ['jobsMs']);
   app.addHook('onClose', async () => { await queries.close(); });
   app.addHook('onClose', async () => { observability.close(); });
   app.addHook('onResponse', async (req, reply) => {
@@ -1356,10 +1359,11 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
   register('updateSettings', async (_req, _reply, body) => writeSettings(db, body));
   register('listJobs', async (req) => {
     const query = endpoints.listJobs.query.parse(req.query);
-    const rows = db.prepare(`SELECT * FROM jobs WHERE (? IS NULL OR status=?)
-      ORDER BY CASE WHEN status IN ('running','queued') THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT ?`)
-      .all(query.status ?? null, query.status ?? null, query.limit) as JobRecord[];
-    return { jobs: rows.map(jobView) };
+    const statement = query.status === undefined
+      ? { sql: `SELECT * FROM jobs ORDER BY CASE WHEN status IN ('running','queued') THEN 0 ELSE 1 END, created_at DESC, id DESC LIMIT ?`, params: [query.limit] }
+      : { sql: 'SELECT * FROM jobs WHERE status=? ORDER BY created_at DESC, id DESC LIMIT ?', params: [query.status, query.limit] };
+    const [rows] = await queries.run([statement], logJobsTiming);
+    return { jobs: (rows as JobRecord[]).map(jobView) };
   });
   register('listMediaFailures', async (req) => {
     const query = endpoints.listMediaFailures.query.parse(req.query);
@@ -1620,32 +1624,7 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
       return jobView(db.prepare('SELECT * FROM jobs WHERE id=?').get(id) as JobRecord);
     }).immediate();
   });
-  register('adminOverview', async () => {
-    const missingGraceDays = readSettings(db).libraries.missingGraceDays;
-    const result = await queries.run([
-      { sql: `SELECT count(*) FILTER (WHERE f.missing_at_ms IS NULL) AS total,count(*) FILTER (WHERE f.missing_at_ms IS NOT NULL AND (?=0 OR f.missing_at_ms>=?)) AS missing,
-        count(*) FILTER (WHERE f.missing_at_ms IS NULL AND f.media_type='image') AS images,count(*) FILTER (WHERE f.missing_at_ms IS NULL AND f.media_type='video') AS videos,
-        count(*) FILTER (WHERE f.missing_at_ms IS NULL AND f.media_type='audio') AS audio,count(*) FILTER (WHERE f.missing_at_ms IS NULL AND f.thumb_ready=1) AS thumbs,
-        count(*) FILTER (WHERE f.missing_at_ms IS NULL AND f.metadata_status='done') AS indexed,count(*) FILTER (WHERE f.missing_at_ms IS NULL AND f.media_type='video' AND f.has_preview=1) AS previews
-        FROM files f JOIN libraries l ON l.id=f.library_id AND l.enabled=1`, params: [missingGraceDays, Date.now() - missingGraceDays * 86_400_000] },
-      { sql: 'SELECT COALESCE(sum(bytes),0) AS bytes FROM cache_entries', params: [] },
-      { sql: "SELECT COALESCE(sum(status='running'),0) AS active,COALESCE(sum(status='queued'),0) AS queued FROM jobs", params: [] },
-      { sql: 'SELECT max(last_scan_at) AS last FROM libraries WHERE enabled=1', params: [] },
-    ]);
-    const counts = result[0]![0] as { total: number; missing: number; images: number; videos: number; audio: number; thumbs: number; indexed: number; previews: number };
-    const cache = result[1]![0] as { bytes: number }; const jobs = result[2]![0] as { active: number; queued: number };
-    const last = result[3]![0] as { last: number | null };
-    let databaseBytes = 0;
-    if (db.name !== ':memory:') {
-      for (const filename of [db.name, `${db.name}-wal`]) { try { databaseBytes += (await stat(filename)).size; } catch { /* 可选 WAL 不存在时计零。 */ } }
-    }
-    return { version: '2.0.0-alpha.0', uptimeSec: Math.floor(process.uptime()),
-      media: { total: counts.total, images: counts.images, videos: counts.videos, audio: counts.audio, missing: counts.missing },
-      thumbnails: { coverage: counts.total ? counts.thumbs / counts.total : 0, missing: counts.total - counts.thumbs },
-      metadata: { indexed: counts.indexed, total: counts.total }, previews: { ready: counts.previews, total: counts.videos },
-      cache: { bytes: cache.bytes, limitBytes: readSettings(db).cache.limitGB * 1024 ** 3 }, database: { bytes: databaseBytes },
-      health: observability.health(jobs.queued), lastScanAt: iso(last.last), activeJobs: jobs.active };
-  });
+  register('adminOverview', async () => overview.read());
   register('logs', async (req) => {
     const query = endpoints.logs.query.parse(req.query);
     if (query.level && !['debug', 'info', 'warn', 'error'].includes(query.level)) fail(400, 'VALIDATION', '日志级别无效');
