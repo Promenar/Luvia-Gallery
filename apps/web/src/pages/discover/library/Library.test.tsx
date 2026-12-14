@@ -47,6 +47,8 @@ beforeEach(() => {
   session.role = 'user';
   api.mockImplementation(async (endpoint, opts) => {
     switch (endpoint) {
+      case 'listTrash':
+        return { items: [], total: 0, nextCursor: null };
       case 'folderTree':
         return { nodes: session.allowedPaths ? [] : [root] };
       case 'folders':
@@ -206,4 +208,62 @@ it('封面直达收藏和相册时加载对应范围，返回交还上层，不�
   expect(api.mock.calls.some(([n])=>n==='folders')).toBe(false);
   click('返回封面');
   expect(p.onClose).toHaveBeenCalledOnce();
+});
+
+it('切换类型会清除选中项，筛选结果和后续漫游都使用当前类型', async () => {
+  const p = props();
+  const main = api.getMockImplementation()!;
+  const video = { ...first, id: 'v1', mediaType: 'video', name: '海面.mp4' };
+  api.mockImplementation((op, opts) => op === 'listMedia' && opts.query.types?.[0] === 'video'
+    ? Promise.resolve({ items: [video], total: 1, nextCursor: null }) : main(op, opts));
+  render(page({ ...p, initialPath: 'lib' }));
+  await screen.findByLabelText(first.name);
+  click('批量选择'); click(first.name);
+  fireEvent.click(screen.getByRole('button', { name: '视频' }));
+  await screen.findByLabelText(video.name);
+  expect(screen.queryByLabelText('结束选择')).toBeNull();
+  expect(screen.queryByLabelText('回收站')).toBeNull();
+  expect(screen.queryByLabelText('移入回收站')).toBeNull();
+  click('漫游当前范围');
+  expect(p.onRoam).toHaveBeenCalledWith(expect.objectContaining({
+    items: [video], total: 1, query: expect.objectContaining({ types: ['video'] }),
+  }));
+});
+
+it('管理员再次确认后才移入，撤销只传本批已成功的回收编号', async () => {
+  session.role = 'admin';
+  const main = api.getMockImplementation()!;
+  const sample = { ...first, source: { size: 15, modifiedAt: 100, generation: 2 } };
+  let removed = false;
+  let id = '';
+  api.mockImplementation(async (op, opts) => {
+    if (op === 'listMedia') return { items: removed ? [] : [sample], total: removed ? 0 : 1, nextCursor: null };
+    if (op === 'listTrash') return { items: [], total: removed ? 1 : 0, nextCursor: null };
+    if (op === 'trashMedia') {
+      id = opts.body.items[0].operationId;
+      removed = true;
+      return { items: [{ id, mediaId: sample.id, status: 'trashed' }] };
+    }
+    if (op === 'restoreTrash') {
+      removed = false;
+      return { items: [{ id, mediaId: sample.id, status: 'restored' }] };
+    }
+    return main(op, opts);
+  });
+  render(page({ ...props(), initialPath: 'lib' }));
+  await screen.findByLabelText(first.name);
+  click('批量选择'); click(first.name);
+  fireEvent.click(screen.getByLabelText('批量操作').querySelector('.warm')!);
+  fireEvent.click(await screen.findByRole('button', { name: '取消' }));
+  expect(removed).toBe(false);
+  await waitFor(() => expect(screen.queryByRole('button', { name: '取消' })).toBeNull());
+  fireEvent.click(screen.getByLabelText('批量操作').querySelector('.warm')!);
+  fireEvent.click(await screen.findByRole('button', { name: '移入回收站' }));
+  fireEvent.click(await screen.findByRole('button', { name: '撤销' }));
+  await waitFor(() => expect(api).toHaveBeenCalledWith('restoreTrash', { body: { ids: [id] } }));
+  expect(api).toHaveBeenCalledWith('trashMedia', { body: { confirm: true, items: [
+    { mediaId: sample.id, source: sample.source, operationId: id },
+  ] } });
+  expect(removed).toBe(false);
+  expect(api).not.toHaveBeenCalledWith('deleteMedia', expect.anything());
 });

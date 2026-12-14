@@ -14,7 +14,7 @@ import sharp from 'sharp';
 import jwt from 'jsonwebtoken';
 import { ZipArchive } from 'archiver';
 import { ZodError } from 'zod';
-import { CSRF_HEADER, endpoints, JobAction, MediaListQuery, Preferences, RandomQuery, ShareTarget, WallpaperConfig, defaultPreferences } from '@luvia/contracts';
+import { CSRF_HEADER, endpoints, JobAction, MediaListQuery, Preferences, RandomQuery, ShareTarget, TrashItemId, WallpaperConfig, defaultPreferences } from '@luvia/contracts';
 import type { User } from '@luvia/contracts';
 import { hashPassword, verifyPassword } from '../core/password.ts';
 import { MediaReader } from '../core/media-query.ts';
@@ -26,7 +26,7 @@ import { noteThumbnail } from '../core/folder-covers.ts';
 import { ensureHls, hlsCacheKey, hlsDirectory, hlsId } from '../core/hls.ts';
 import type { HlsSession } from '../core/hls.ts';
 import { FolderReader } from '../core/folder-reader.ts';
-import { pathAllowed, secureMediaPath, virtualPath } from '../core/paths.ts';
+import { isTrashDirectory, pathAllowed, secureMediaPath, virtualPath } from '../core/paths.ts';
 import { findLegacyThumbnail } from '../core/legacy-thumbnail.ts';
 import { sendFile } from './binary.ts';
 import { AdminOverviewReader, logQueryTiming } from './admin-overview.ts';
@@ -38,6 +38,7 @@ import { readSettings, writeSettings } from '../core/settings.ts';
 import { cacheKey, cachePath, enqueueMediaTask, releaseMediaWaiter } from '../core/media-cache.ts';
 import { MediaIgnoredError, mediaIgnored } from '../core/media-failures.ts';
 import { deleteMediaFile, MediaDeleteError } from '../core/media-delete.ts';
+import { listTrash, restoreTrash, trashMedia, trashThumbnail, TrashError } from '../core/media-trash.ts';
 import { createEditorQueue, EditorError, type EditorQueue } from '../editor/queue.ts';
 import { ReplaceOriginalError } from '../editor/replace-original.ts';
 import { EditorBatches } from '../editor/batches.ts';
@@ -142,7 +143,10 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
     if (!path.isAbsolute(root)) return fail(400, 'VALIDATION', '媒体库路径必须为绝对路径');
     const normalized = path.resolve(root);
     let actual: string;
-    try { actual = await realpath(normalized); if (!(await stat(actual)).isDirectory()) return fail(400, 'VALIDATION', '媒体库路径必须是目录'); }
+    try {
+      actual = await realpath(normalized);
+      if (isTrashDirectory(normalized) || isTrashDirectory(actual) || !(await stat(actual)).isDirectory()) return fail(400, 'VALIDATION', '媒体库路径必须为可用目录');
+    }
     catch (error) { if (error instanceof HttpError) throw error; return fail(400, 'VALIDATION', '媒体库路径不可访问'); }
     for (const system of systemRoots) {
       let resolved: string;
@@ -1363,7 +1367,12 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
   });
   register('deleteLibrary', async (req) => {
     const { id } = req.params as { id: string };
-    if (!db.prepare('DELETE FROM libraries WHERE id=?').run(id).changes) fail(404, 'NOT_FOUND', '媒体库不存在');
+    db.transaction(() => {
+      if (db.prepare("SELECT 1 FROM media_trash WHERE library_id=? AND phase IN ('moving','trashed','restoring') LIMIT 1").get(id)) {
+        fail(409, 'TRASH_NOT_EMPTY', '媒体库回收站仍有文件或待恢复操作，请先处理');
+      }
+      if (!db.prepare('DELETE FROM libraries WHERE id=?').run(id).changes) fail(404, 'NOT_FOUND', '媒体库不存在');
+    }).immediate();
   });
   register('mounts', async () => {
     const libraries = db.prepare('SELECT id,root FROM libraries').all() as { id: string; root: string }[];
@@ -1380,7 +1389,7 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
     if (!query.path) return { path: '', parent: null, dirs: (await getMounts()).filter((entry) => entry.kind === 'candidate').map((entry) => ({ name: path.basename(entry.containerPath), path: entry.containerPath })) };
     const root = await findRoot(query.path);
     const entries = await readdir(root.root, { withFileTypes: true });
-    const dirs = entries.filter((entry) => entry.isDirectory()).map((entry) => ({ name: entry.name, path: path.join(root.root, entry.name) }))
+    const dirs = entries.filter((entry) => entry.isDirectory() && !isTrashDirectory(entry.name)).map((entry) => ({ name: entry.name, path: path.join(root.root, entry.name) }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     let parent: string | null = path.dirname(root.root);
     try { await findRoot(parent); } catch { parent = null; }
@@ -1498,6 +1507,26 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
       return await deleteMediaFile(db, { mediaId: id, source: body.source, operationId: body.operationId });
     } catch (error) {
       if (error instanceof MediaDeleteError) return fail(error.statusCode, error.code, error.message);
+      throw error;
+    }
+  });
+  register('trashMedia', async (_req, _reply, body) => trashMedia(db, body.items));
+  register('restoreTrash', async (_req, _reply, body) => restoreTrash(db, body.ids));
+  register('listTrash', async (req) => {
+    try { return listTrash(db, endpoints.listTrash.query.parse(req.query)); }
+    catch (error) {
+      if (error instanceof TrashError && error.code === 'VALIDATION') return fail(400, error.code, error.message);
+      throw error;
+    }
+  });
+  register('trashThumbnail', async (req, reply) => {
+    const id = TrashItemId.parse((req.params as { id: string }).id);
+    try {
+      const thumbnail = await trashThumbnail(db, id, cacheDir);
+      if (!thumbnail) return fail(404, 'NOT_FOUND', '回收站小图不可用');
+      return reply.type(thumbnail.mime).header('Cache-Control', 'private, no-store').send(thumbnail.body);
+    } catch (error) {
+      if (error instanceof TrashError && error.code === 'THUMBNAIL_BUSY') return fail(503, error.code, error.message);
       throw error;
     }
   });

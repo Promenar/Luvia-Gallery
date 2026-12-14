@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { IsoDateTime } from './common.ts';
+import { Cursor, IsoDateTime } from './common.ts';
+import { MediaSourceVersion, MediaType } from './media.ts';
 import { Role, User } from './auth.ts';
 
 /** 以下接口均要求 admin 角色，否则 403。 */
@@ -234,6 +235,36 @@ export const DeleteMediaResult = z.object({
   status: z.enum(['deleted', 'pending']),
 });
 export type DeleteMediaResult = z.infer<typeof DeleteMediaResult>;
+
+export const TrashItemId = z.string().min(8).max(128).regex(/^[A-Za-z0-9._:-]+$/);
+export const TrashMediaItem = z.object({
+  operationId: TrashItemId,
+  mediaId: z.string().min(1).max(128),
+  source: MediaSourceVersion,
+}).strict();
+export const TrashMediaBody = z.object({ confirm: z.literal(true), items: z.array(TrashMediaItem).min(1).max(100) }).strict();
+export type TrashMediaBody = z.infer<typeof TrashMediaBody>;
+export const RestoreTrashBody = z.object({ ids: z.array(TrashItemId).min(1).max(100) }).strict();
+export type RestoreTrashBody = z.infer<typeof RestoreTrashBody>;
+export const TrashItemError = z.object({ code: z.string(), message: z.string(), retryable: z.boolean() });
+export const TrashItemResult = z.object({
+  id: TrashItemId, mediaId: z.string().nullable(),
+  status: z.enum(['trashed', 'restored', 'conflict', 'failed']), error: TrashItemError.optional(),
+});
+export type TrashItemResult = z.infer<typeof TrashItemResult>;
+export const TrashBatchResult = z.object({ items: z.array(TrashItemResult) });
+export type TrashBatchResult = z.infer<typeof TrashBatchResult>;
+export const TrashQuery = z.object({
+  type: MediaType.optional(), cursor: Cursor.max(256).optional(), limit: z.coerce.number().int().min(1).max(100).default(50),
+}).strict();
+export type TrashQuery = z.infer<typeof TrashQuery>;
+export const TrashEntry = z.object({
+  id: TrashItemId, mediaId: z.string(), name: z.string(), type: MediaType, originalPath: z.string(),
+  libraryId: z.string(), libraryName: z.string(), trashedAt: z.number().int().nonnegative(), thumbnailUrl: z.string().nullable(),
+});
+export type TrashEntry = z.infer<typeof TrashEntry>;
+export const TrashList = z.object({ items: z.array(TrashEntry), nextCursor: z.string().nullable(), total: z.number().int().nonnegative() });
+export type TrashList = z.infer<typeof TrashList>;
 /** POST /api/v2/admin/jobs */
 export const CreateJobBody = z.object({ type: JobType, libraryId: z.string().optional() }).strict();
 /** POST /api/v2/admin/jobs/:id/:action，action ∈ pause|resume|cancel|retry → Job */

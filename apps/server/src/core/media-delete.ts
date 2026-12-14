@@ -9,6 +9,7 @@ import { virtualPath } from './paths.ts';
 import { materializeFolders } from '../worker/scan.ts';
 import { publishLibraryEvent } from '../worker/watch-events.ts';
 import { statFields } from '../watch/file-info.ts';
+import { reservedMediaId } from './media-identity.ts';
 
 export type MediaDeleteSource = { size: number; modifiedAt: number; generation: number };
 type FileRow = {
@@ -287,9 +288,12 @@ export async function deleteMediaFile(
     if (!parentInfo.isDirectory()) throw new MediaDeleteError(409, 'MEDIA_CHANGED', '媒体目录已发生变化');
 
     try {
-      db.prepare(`INSERT INTO media_operations(operation_id,media_id,library_id,relative_path,source_size,source_modified,source_generation,parent_dev,parent_ino,state,created_at,updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)`).run(input.operationId, row.id, row.library_id, row.relative_path,
-        input.source.size, input.source.modifiedAt, input.source.generation, parentInfo.dev.toString(), parentInfo.ino.toString(), now(), now());
+      db.transaction(() => {
+        if (reservedMediaId(db, row.id)) throw new MediaDeleteError(409, 'OPERATION_CONFLICT', '该媒体已有回收站操作');
+        db.prepare(`INSERT INTO media_operations(operation_id,media_id,library_id,relative_path,source_size,source_modified,source_generation,parent_dev,parent_ino,state,created_at,updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,'pending',?,?)`).run(input.operationId, row.id, row.library_id, row.relative_path,
+          input.source.size, input.source.modifiedAt, input.source.generation, parentInfo.dev.toString(), parentInfo.ino.toString(), now(), now());
+      }).immediate();
     } catch {
       const active = db.prepare("SELECT operation_id FROM media_operations WHERE media_id=? AND state IN ('pending','file_deleted')").get(row.id) as { operation_id: string } | undefined;
       if (active?.operation_id === input.operationId) {

@@ -665,6 +665,25 @@ export function openDatabase(filename: string, options: { readonly?: boolean; bo
           if (!operationColumns.has(name)) db.exec(`ALTER TABLE media_operations ADD COLUMN ${name} TEXT`);
         }
         if (!operationColumns.has('kind')) db.exec("ALTER TABLE media_operations ADD COLUMN kind TEXT NOT NULL DEFAULT 'delete'");
+        // 附加表兼容读取当前数据库的旧镜像。回收条目保留媒体索引和磁盘身份。
+        db.exec(`CREATE TABLE IF NOT EXISTS media_trash (
+          seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, media_id TEXT NOT NULL,
+          library_id TEXT NOT NULL, library_name TEXT NOT NULL, relative_path TEXT NOT NULL,
+          name TEXT NOT NULL, media_type TEXT NOT NULL, trashed_at_ms INTEGER NOT NULL,
+          stage_key TEXT NOT NULL UNIQUE, phase TEXT NOT NULL CHECK(phase IN ('moving','trashed','restoring','restored','failed')),
+          root_real TEXT NOT NULL, root_dev TEXT NOT NULL, root_ino TEXT NOT NULL,
+          parent_ino TEXT NOT NULL, file_dev TEXT NOT NULL, file_ino TEXT NOT NULL, file_mtime_ns TEXT NOT NULL,
+          stage_ino TEXT, source_size INTEGER NOT NULL, source_modified INTEGER NOT NULL, source_generation INTEGER NOT NULL,
+          snapshot TEXT, relations TEXT, cleanup_pending INTEGER NOT NULL DEFAULT 0, last_attempt_at_ms INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS media_trash_active_id ON media_trash(media_id) WHERE phase IN ('moving','trashed','restoring');
+        CREATE INDEX IF NOT EXISTS media_trash_active_library ON media_trash(library_id,phase) WHERE phase IN ('moving','trashed','restoring');
+        CREATE INDEX IF NOT EXISTS media_trash_active_path ON media_trash(library_id,relative_path) WHERE phase IN ('moving','trashed','restoring');
+        CREATE INDEX IF NOT EXISTS media_trash_history_id ON media_trash(media_id);
+        CREATE INDEX IF NOT EXISTS media_trash_page ON media_trash(seq DESC) WHERE phase IN ('trashed','restoring');
+        CREATE INDEX IF NOT EXISTS media_trash_type_page ON media_trash(media_type,seq DESC) WHERE phase IN ('trashed','restoring');
+        CREATE INDEX IF NOT EXISTS media_trash_recover ON media_trash(last_attempt_at_ms,seq)
+          WHERE phase IN ('moving','restoring') OR (phase='restored' AND cleanup_pending=1)`);
         db.exec(`CREATE TABLE IF NOT EXISTS editor_overwrites (
           operation_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, job_id TEXT NOT NULL,
           media_id TEXT NOT NULL, library_id TEXT NOT NULL, relative_path TEXT NOT NULL,

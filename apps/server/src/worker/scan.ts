@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'mime-types';
 import { mediaId, virtualPath } from '../core/paths.ts';
+import { reservedMediaId } from '../core/media-identity.ts';
 import { statFields } from '../watch/file-info.ts';
 import { readSettings } from '../core/settings.ts';
 import { cleanupDeletedMediaCache } from './cache-prune.ts';
@@ -133,7 +134,8 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
     result = { added: run.added, removed: run.removed, errors: run.errors };
     if (run.complete) return result;
   }
-  db.transaction(() => {
+  // 尚未完成的回收操作只冻结自己的索引槽位，不阻断其它目录的对账。
+  const trashPending = db.transaction(() => {
     assertLease();
     const prior = db.prepare(`SELECT r.job_id FROM scan_current_markers c JOIN scan_runs r ON r.library_id=c.library_id AND r.marker=c.marker
       WHERE c.library_id=? AND c.marker<>?`).all(library.id, marker) as { job_id: string }[];
@@ -142,6 +144,25 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
     db.prepare('DELETE FROM scan_conflicts WHERE library_id=? AND marker<>?').run(library.id, marker);
     db.prepare('DELETE FROM scan_change_directories WHERE library_id=? AND marker<>?').run(library.id, marker);
     db.prepare('DELETE FROM library_changes WHERE ts<?').run((options.clock ? options.clock() * 1000 : Date.now()) - 30 * 86_400_000);
+    const operations = db.prepare("SELECT media_id,relative_path FROM media_trash WHERE library_id=? AND phase IN ('moving','restoring')").all(library.id) as
+      { media_id: string; relative_path: string }[];
+    const markFile = db.prepare('UPDATE files SET scan_marker=? WHERE library_id=? AND (relative_path=? OR id=?)');
+    const markDirectory = db.prepare('UPDATE folders SET scan_marker=? WHERE path=?');
+    const paths = new Set<string>();
+    const ids = new Set<string>();
+    const parents = new Set<string>();
+    for (const operation of operations) {
+      paths.add(operation.relative_path); ids.add(operation.media_id);
+      markFile.run(marker, library.id, operation.relative_path, operation.media_id);
+      let parent = parentOfDirectory(operation.relative_path);
+      while (!parents.has(parent)) {
+        parents.add(parent);
+        markDirectory.run(marker, virtualPath(library.id, parent));
+        if (!parent) break;
+        parent = parentOfDirectory(parent);
+      }
+    }
+    return { paths, ids, parents };
   }).immediate();
   const queue: string[] = [''];
   let batch: Candidate[] = [];
@@ -280,6 +301,10 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
     db.transaction(() => {
       assertLease();
       for (const file of current) {
+        if (trashPending.paths.has(file.relative) || (file.movedId && trashPending.ids.has(file.movedId))) {
+          if (!allowDefer) db.prepare('DELETE FROM scan_conflicts WHERE library_id=? AND marker=? AND relative_path=?').run(library.id, marker, file.relative);
+          continue;
+        }
         let byPath = existingPath.get(library.id, file.relative) as Existing | undefined;
         if (file.movedId && attentionForMedia.get(file.movedId)) { markSeen.run(marker, file.movedId); continue; }
         if (byPath && attentionForMedia.get(byPath.id)) {
@@ -320,7 +345,7 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
           removeFile(moved.id); result.removed++; moved = undefined;
         }
         const preferred = mediaId(library.id, file.relative);
-        const id = byPath?.id ?? moved?.id ?? (existing.get(preferred) ? randomUUID() : preferred);
+        const id = byPath?.id ?? moved?.id ?? (existing.get(preferred) || reservedMediaId(db, preferred) ? randomUUID() : preferred);
         const before = db.prepare('SELECT relative_path,size,modified_at,mtime_ms,missing_at_ms,dev,ino FROM files WHERE id=?').get(id) as { relative_path: string; size: number; modified_at: number; mtime_ms: number | null; missing_at_ms: number | null; dev: string | null; ino: string | null } | undefined;
         if (!before) result.added++;
         upsert.run({ id, library_id: library.id, relative_path: file.relative, folder,
@@ -380,7 +405,8 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
         const candidates = folderIdentity.all(library.id, dirInfo.dev, dirInfo.ino) as { path: string; missing_at_ms: number | null }[];
         if (present?.dev && present.ino && (present.dev !== dirInfo.dev || present.ino !== dirInfo.ino) &&
             (candidates.length > 0 || !isDeviceDrift(present, dirInfo))) throw new Error('目录身份发生冲突');
-        if (!present && candidates.length === 1 && candidates[0]!.path !== target && !isExpired(candidates[0]!.missing_at_ms)) {
+        if (!present && candidates.length === 1 && candidates[0]!.path !== target &&
+            !trashPending.parents.has(candidates[0]!.path.slice(library.id.length + 1)) && !isExpired(candidates[0]!.missing_at_ms)) {
           const previous = candidates[0]!; const oldRelative = previous.path.slice(library.id.length + 1);
           let oldStillPresent = false;
           try { const old = await lstat(path.join(root, oldRelative), { bigint: true }); oldStillPresent = old.dev.toString() === dirInfo.dev && old.ino.toString() === dirInfo.ino; }
@@ -430,6 +456,7 @@ async function scanWithLock(db: Database.Database, library: { id: string; root: 
         if (entry.isDirectory() && (entry.name.startsWith('.luvia-replace-') || exclude.some((rule: string) => path.matchesGlob(entry.name, rule) || path.matchesGlob(relative, rule)))) continue;
         if (entry.isDirectory()) children.push(relative);
         else if (entry.isFile() && typeOf(relative)) {
+          if (trashPending.paths.has(relative)) continue;
           const full = path.join(root, relative);
           pending.push((async () => {
             try {

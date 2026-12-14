@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, chownSync, closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { lstat, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { reservedMediaId } from '../core/media-identity.ts';
 import sharp from 'sharp';
 import type { MediaSourceVersion, ReplaceEditorOriginalResult } from '@luvia/contracts';
 import { statFields } from '../watch/file-info.ts';
@@ -326,6 +327,7 @@ export async function replaceOriginal(db: Database.Database, job: Job, userId: s
     db.prepare('UPDATE editor_overwrite_preparations SET result_dev=?,result_ino=? WHERE stage_name=?').run(String(stageResult.dev), String(stageResult.ino), stagingName);
     db.transaction(() => {
       assertAuthorized();
+      if (reservedMediaId(db, file.id)) throw new ReplaceOriginalError(409, 'OPERATION_CONFLICT', '该媒体已有回收站操作');
       if (db.prepare('SELECT 1 FROM scan_locks WHERE library_id=? AND lease_expires_at>unixepoch()').get(file.library_id)) throw new ReplaceOriginalError(409, 'OPERATION_CONFLICT', '媒体库正在扫描，请稍后重试');
       db.prepare('DELETE FROM scan_locks WHERE library_id=? AND lease_expires_at<=unixepoch()').run(file.library_id);
       const current = db.prepare('SELECT size,modified_at,cache_generation FROM files WHERE id=?').get(file.id) as FileRow | undefined;

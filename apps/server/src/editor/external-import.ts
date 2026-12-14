@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import sharp from 'sharp';
 import { mediaId, virtualPath } from '../core/paths.ts';
+import { reservedMediaId } from '../core/media-identity.ts';
 import { statFields } from '../watch/file-info.ts';
 import { materializeFolders } from '../worker/scan.ts';
 import { appendLibraryChange } from '../core/library-changes.ts';
@@ -242,7 +243,7 @@ export async function importExternalResult(db: Database.Database, userId: string
     }).immediate();
     const relative = body.folder ? `${body.folder}/${chosen}` : chosen;
     const folder = virtualPath(body.libraryId, body.folder);
-    const id = mediaId(body.libraryId, relative);
+    let id = mediaId(body.libraryId, relative);
     const file = await stat(stage);
     const identity = statFields(staged);
     const meta = await sharp(stage).metadata();
@@ -254,8 +255,11 @@ export async function importExternalResult(db: Database.Database, userId: string
         if (!visible.isFile() || visible.dev !== staged.dev || visible.ino !== staged.ino) {
           throw new EditorError(500, 'OPERATION_PARTIAL', '导入目标已变化，请检查文件');
         }
-        const prior = db.prepare('SELECT dev,ino FROM files WHERE id=?').get(id) as { dev: string | null; ino: string | null } | undefined;
+        const prior = db.prepare('SELECT id,dev,ino FROM files WHERE library_id=? AND relative_path=?')
+          .get(body.libraryId, relative) as { id: string; dev: string | null; ino: string | null } | undefined;
         if (prior && (prior.dev !== identity.dev || prior.ino !== identity.ino)) throw new Error('索引文件身份冲突');
+        if (prior) id = prior.id;
+        else if (reservedMediaId(db, id)) id = randomUUID();
         if (!prior) db.prepare(`INSERT INTO files(id,library_id,relative_path,folder,name,mime,media_type,size,modified_at,taken_at,taken_at_source,width,height,mtime_ms,dev,ino)
           VALUES (?,?,?,?,?,?,'image',?,?,?,?,?,?,?,?,?)`).run(id, body.libraryId, relative, folder, chosen, mime, file.size,
           Math.floor(file.mtimeMs / 1000), sourceTime?.taken_at ?? Math.floor(file.mtimeMs / 1000), sourceTime?.taken_at_source ?? 'mtime',

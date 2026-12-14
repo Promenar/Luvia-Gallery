@@ -2,6 +2,11 @@ import { createHash } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 
+export const trashDirectoryName = '.luvia-replace-trash';
+export function isTrashDirectory(value: string): boolean {
+  return value.split('/').includes(trashDirectoryName);
+}
+
 function checkedRelative(relative: string, allowEmpty: boolean): string {
   if (relative === '' && allowEmpty) return relative;
   if (!relative || relative.includes('\\') || relative.includes('\0') || relative.startsWith('/')) {
@@ -10,6 +15,7 @@ function checkedRelative(relative: string, allowEmpty: boolean): string {
   if (relative.split('/').some((part) => !part || part === '.' || part === '..')) {
     throw new Error('无效的相对路径');
   }
+  if (isTrashDirectory(relative)) throw new Error('无效的相对路径');
   return relative;
 }
 
@@ -54,7 +60,7 @@ export async function secureMediaPath(root: string, relative: string): Promise<s
   const actualRoot = await realpath(root);
   const target = await realpath(path.join(actualRoot, relative));
   const fromRoot = path.relative(actualRoot, target);
-  if (!fromRoot || fromRoot === '..' || fromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(fromRoot)) {
+  if (!fromRoot || fromRoot === '..' || fromRoot.startsWith(`..${path.sep}`) || path.isAbsolute(fromRoot) || isTrashDirectory(target)) {
     throw new Error('媒体路径不在允许的目录中');
   }
   if (!(await stat(target)).isFile()) throw new Error('媒体路径不是文件');

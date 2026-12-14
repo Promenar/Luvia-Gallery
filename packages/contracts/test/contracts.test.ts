@@ -60,6 +60,19 @@ test('路由表路径唯一', () => {
   assert.equal(new Set(keys).size, keys.length);
 });
 
+test('回收站契约强制管理员、确认移入和有界批量', () => {
+  const { trashMedia, restoreTrash, listTrash, trashThumbnail } = endpoints;
+  assert.deepEqual([trashMedia, restoreTrash, listTrash, trashThumbnail].map((route) => route.auth),
+    ['admin', 'admin', 'admin', 'admin']);
+  const item = { operationId: 'move-12345', mediaId: 'media-1', source: { size: 1, modifiedAt: 1, generation: 0 } };
+  assert.ok(trashMedia.body.safeParse({ confirm: true, items: [item] }).success);
+  assert.equal(trashMedia.body.safeParse({ items: [item] }).success, false);
+  assert.equal(trashMedia.body.safeParse({ confirm: true, items: Array(101).fill(item) }).success, false);
+  assert.equal(restoreTrash.body.safeParse({ ids: [] }).success, false);
+  assert.deepEqual(listTrash.query.parse({ type: 'audio', limit: '48' }), { type: 'audio', limit: 48 });
+  assert.equal(listTrash.query.safeParse({ type: 'text' }).success, false);
+});
+
 test('偏好补丁允许局部首页与幻灯片字段，且不填默认值', () => {
   const patch = PreferencesPatch.parse({ home: { heroSource: 'folder', heroFolder: 'photos/2019' }, slideshow: { intervalSec: 8 } });
   assert.deepEqual(patch, { home: { heroSource: 'folder', heroFolder: 'photos/2019' }, slideshow: { intervalSec: 8 } });

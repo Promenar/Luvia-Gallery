@@ -135,6 +135,17 @@ function Workspace({ user }: { user: User }) {
   const resume = hasField && !chosen;
   const [saved, save] = useState<MediaItem[]>([]);
   const stashRef = useRef(saved);
+  // 画布保有独立的抽样窗口。文件移入回收站后淘汰旧窗口，暂停中的漫游也不能再引用它。
+  const [fieldRevision, resetField] = useState(0);
+  function removeLocalMedia(ids: Set<string>) {
+    stashRef.current = stashRef.current.filter(m => !ids.has(m.id));
+    save(stashRef.current);
+    if (target && ids.has(target.id)) focus(undefined);
+    if (targetGroup?.items.some(m => ids.has(m.id))) pin(undefined);
+    if (origin?.target && ids.has(origin.target.id)) show({ path: origin.target.folder });
+    if (session) { play(null); bring(false); }
+    resetField(n => n + 1);
+  }
   const likes = useRef(new Map<string, boolean>());
   const actions = useActions(
     user,
@@ -289,7 +300,7 @@ function Workspace({ user }: { user: User }) {
   return (
     <>
       {!direct && (
-        <Field
+        <Field key={fieldRevision}
           paused={cover || !!origin || !!session || locked}
           onHome={openCover}
           inputRef={inputRef}
@@ -346,6 +357,8 @@ function Workspace({ user }: { user: User }) {
             onStash={stash}
             returnLabel={inFront ? '返回漫游' : direct || cover ? '返回封面' : '返回畅游'}
             onClose={closeLibrary}
+            onMediaMoved={removeLocalMedia}
+            onMediaRestored={() => resetField(n => n + 1)}
             onAlbumRemoved={(id) => {
               if (id === albumId) void navigate({ to: '/albums', replace: true });
             }}

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
-import { Album, Bookmark, Brush, ChevronRight, Ellipsis, Eye, Folder, FolderOpen, HardDrive, Heart, Images, Pin, type LucideIcon } from 'lucide-react';
+import { Album, Bookmark, Brush, ChevronRight, Ellipsis, Eye, Folder, FolderOpen, HardDrive, Heart, Images, Pin, Trash2, type LucideIcon } from 'lucide-react';
 import type { User } from '@luvia/contracts';
 import { ancestorsOf, parentPath } from '@/pages/folders/paths';
 import { cn } from '@/lib/cn';
@@ -129,10 +129,12 @@ interface SidebarProps {
   count?: number;
   albumCount?: number;
   savedCount: number;
+  trashCount?: number;
+  openTrash: () => void;
   favoriteCount?: number;
 }
 
-export function Sidebar({ place, current, open, pins, user, count, albumCount, savedCount, favoriteCount }: SidebarProps) {
+export function Sidebar({ place, current, open, pins, user, count, albumCount, savedCount, favoriteCount, trashCount, openTrash }: SidebarProps) {
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(() => new Set(current ? ancestorsOf(current) : []));
   useEffect(() => {
@@ -157,6 +159,8 @@ export function Sidebar({ place, current, open, pins, user, count, albumCount, s
           {shortcut({ kind: 'favorites' }, Heart, '收藏', favoriteCount)}
           {shortcut({ kind: 'saved' }, Bookmark, '暂存', savedCount)}
           {user.role === 'admin' && <Row name="修复" icon={Brush} onClick={() => void navigate({ to: '/editor', search: { tab: 'batches' } })} />}
+          {user.role === 'admin' && <Row name="回收站" icon={Trash2} onClick={openTrash}
+            tail={trashCount !== undefined ? compact(trashCount) : undefined} />}
         </div>
         {pins.length > 0 && <div className="pins">
           <div className="treeLabel">置顶位置</div>

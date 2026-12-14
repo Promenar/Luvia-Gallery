@@ -75,16 +75,19 @@ export function useLibraryData(desk: Desk, saved: MediaItem[], prefs?: Preferenc
   const target = useLibraryQuery('mediaDetail', { params: { id: desk.targetId ?? '' } }, !!current && !!desk.targetId && !page);
   const located = desk.targetId && !page && target.isSuccess ? target.data : undefined;
   const lost = !!desk.targetId && !page && (target.isError || (target.isSuccess && target.data.folder !== path));
-  const savedItems = place.kind === 'saved' ? (desk.reverse ? [...saved].reverse() : saved) : [];
+  const matching = place.kind === 'saved' ? (desk.kind ? saved.filter((m) => m.mediaType === desk.kind) : saved) : [];
+  const savedItems = desk.reverse ? [...matching].reverse() : matching;
   const response = query && canLoad && media.isSuccess ? media.data : undefined;
   const from = page * PAGE_SIZE;
   const entries = response?.items ?? savedItems.slice(from, from + PAGE_SIZE);
   const items = pageItems(desk, entries, located);
   const next = response?.nextCursor ?? (savedItems.length > from + PAGE_SIZE ? String(page + 1) : null);
-  const size = current ? desk.deep ? total : current.directMediaCount : album?.count ??
+  // 类型筛选的范围以查询结果为准，不能借用未筛选时的文件夹总数。
+  const filteredSize = response?.total ?? (response && !next ? from + entries.length : null);
+  const size = desk.kind && query ? filteredSize : current ? desk.deep ? total : current.directMediaCount : album?.count ??
     (place.kind === 'saved' ? savedItems.length : place.kind === 'all' && roots.isSuccess
       ? roots.data.nodes.reduce((sum, row) => sum + row.mediaCount, 0)
-      : response?.total ?? (response && !next ? from + entries.length : null));
+      : filteredSize);
   const scope: ViewerScope = place.kind === 'saved' ? { label: title, items: savedItems, total: savedItems.length }
     : { label: title, items, query, nextCursor: next, total: size };
   const loading = path !== undefined && listing.isPending ||

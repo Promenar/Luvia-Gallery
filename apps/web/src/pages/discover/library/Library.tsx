@@ -15,16 +15,21 @@ import { useUser } from '@/stores/session';
 import type { ViewerScope } from '@/stores/viewer';
 import { useActions } from './actions';
 import { LibraryAccount, useLibraryData } from './data';
-import { Action, FileCard, FolderCard } from './Media';
+import { Action, badge, FileCard, FolderCard } from './Media';
 import { Inspector, LibraryDialog, SelectionBar, type Commands } from './Panels';
 import { AlbumTools, RemoveFromAlbum } from './AlbumTools';
 import { Sidebar, usePins } from './Sidebar';
 import { allowFolder, changePage, directory, initialDesk, num, PAGE_SIZE, placeKey, selectScope, SELECTION_LIMIT, visit, type Desk, type Destination, type Place } from './model';
+import { TypeBar } from './TrashDialogs';
+import { useTrash } from './useTrash';
 import './library.css';
+import './library-trash.css';
 
 export interface LibraryProps {
   initialPath?: string;
   initialPlace?: Place;
+  onMediaMoved?: (ids: Set<string>) => void;
+  onMediaRestored?: () => void;
   onAlbumRemoved?: (id:string)=>void;
   target?: MediaItem;
   saved: MediaItem[];
@@ -68,7 +73,7 @@ function useNarrow(width: number) {
   return matches;
 }
 
-function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, saved, onStash, onClose, returnLabel, onLocate,
+function Browser({ user, initialPath, initialPlace, onAlbumRemoved, onMediaMoved, onMediaRestored, target, saved, onStash, onClose, returnLabel, onLocate,
   onRoam, onView, onSearch, onPathChange }: LibraryProps & { user: User }) {
   const navigate = useNavigate();
   const initial = target ? directory(target.folder) : initialPlace ?? directory(initialPath ?? '');
@@ -119,7 +124,29 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
   const total = data.roots.isSuccess ? data.roots.data.nodes.reduce((sum, n) => sum + n.mediaCount, 0) : undefined;
   const albums = data.albums.isSuccess ? data.albums.data.albums : undefined;
   const count = size == null ? num(page * PAGE_SIZE + items.length) + (next ? '+' : '') : num(size);
-  const meta = place.kind === 'albums' ? num(cards.length) + ' 个相册'
+  const location = (m: MediaItem) => current && m.folder === actualPath
+    ? current.breadcrumbs.map(b => b.name).join(' / ') : m.folder.split('/').join(' / ');
+  const trash = useTrash(user.role === 'admin', {
+    location,
+    moved: (ids, failed) => {
+      setDrawer(null);
+      setMarks(new Map(failed.map(m => [m.id, m])));
+      setPicking(failed.length > 0);
+      if (!ids.size) return;
+      const remaining = items.filter(m => !ids.has(m.id));
+      const position = items.findIndex(m => m.id === active?.id);
+      update({
+        focus: active && ids.has(active.id) ? remaining[Math.min(position, remaining.length - 1)]?.id : active?.id,
+        targetId: s.targetId && ids.has(s.targetId) ? undefined : s.targetId,
+      });
+      onMediaMoved?.(ids);
+      if (path && s.targetId && ids.has(s.targetId)) onPathChange?.(path);
+    },
+    restored: () => onMediaRestored?.(),
+  });
+  const move = user.role === 'admin' && !!actualPath && place.kind === 'folder' ? trash.ask : undefined;
+  const meta = s.kind ? count + ' 项' + badge[s.kind] + '　·　' + (s.deep ? '含子目录' : '当前范围')
+    : place.kind === 'albums' ? num(cards.length) + ' 个相册'
     : isRoot ? num(cards.length) + ' 个媒体库　·　共 ' + num(data.total) + ' 项'
     : current && cards.length ? num(current.directMediaCount) + ' 项在本级　·　共 ' + num(data.total) + ' 项'
     : count + ' 项';
@@ -180,6 +207,7 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
     update(updated);
   }
   function filter(changes: Partial<Desk>) {
+    if (marks.size && ('kind' in changes || 'deep' in changes)) toast('已清除之前的 ' + num(marks.size) + ' 项选择');
     cancelSelection();
     update({ ...changes, cursors: [], focus: undefined, targetId: undefined });
   }
@@ -215,8 +243,9 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
     return () => loadingRoam.current?.abort();
   }, [s]);
   useEffect(() => {
-    if (place.kind === 'saved' && page && page * PAGE_SIZE >= visibleSaved.length) goPage(-1);
-  }, [place.kind, page, visibleSaved.length]);
+    if (page && !items.length && !next && !data.loading && !data.failed && !data.mediaLoading && !data.mediaFailed)
+      goPage(-1);
+  }, [page, items.length, next, data.loading, data.failed, data.mediaLoading, data.mediaFailed]);
   useEffect(() => {
     if (!narrow && drawer === 'tree' || !compactInfo && drawer === 'info') setDrawer(null);
   }, [narrow, compactInfo, drawer]);
@@ -249,12 +278,11 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
     }
   }
   const commands: Commands = {
-    actions, saved: visibleSaved, onStash, onLocate, view, reveal: (m) => open(directory(m.folder), m.id),
-    location: (m) => current && m.folder === actualPath
-      ? current.breadcrumbs.map((b) => b.name).join(' / ') : m.folder.split('/').join(' / '),
+    actions, saved: visibleSaved, onStash, onLocate, view, move, picking, reveal: (m) => open(directory(m.folder), m.id),
+    location,
   };
   function keyDown(e: KeyboardEvent) {
-    if (actions.popup || actions.batch || e.defaultPrevented || e.isComposing) return;
+    if (actions.popup || actions.batch || trash.active || e.defaultPrevented || e.isComposing) return;
     const key = e.key.toLowerCase();
     if (key === 'escape' && (drawer || picking)) {
       e.preventDefault();
@@ -264,7 +292,15 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey || drawer) return;
-    if (key === '[' && previous) open(directory(previous));
+    if (key === 'delete' && move && !e.repeat && !actions.busy) {
+      const source = e.target instanceof Element ? e.target : null;
+      const card = source?.closest<HTMLElement>('.fileCard');
+      const item = card ? items.find(m => m.id === card.dataset.id) : source?.closest('.inspector') ? active : null;
+      if (selected.length) move(selected);
+      else if (item && !picking) move([item]);
+      else return;
+    }
+    else if (key === '[' && previous) open(directory(previous));
     else if (key === ']' && following) open(directory(following));
     else if (key === 'backspace') open('back');
     else if (key === 'r') void roam();
@@ -289,7 +325,7 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
   return (
     <section ref={lib} className={cn('lv06-library', { noTree: hideTree, noInfo: hideInfo, treeOpen, infoOpen, picking })}
       role="dialog" aria-label="文件夹和媒体库" aria-modal="true" style={tint(active?.thumbhash)}
-      data-local-overlay={actions.popup || actions.batch || drawer || picking ? '' : undefined}>
+      data-local-overlay={actions.popup || actions.batch || trash.active || drawer || picking ? '' : undefined}>
       <div className="libGlow" />
       <div className="libHead hrow">
         <div className="hrow libBrand">
@@ -311,7 +347,8 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
       <div className="libGrid">
         <button type="button" className="shade" aria-label="收起侧栏" tabIndex={-1} onClick={() => setDrawer(null)} />
         <Sidebar user={user} open={open} place={place} pins={pins} current={actualPath} count={total}
-          albumCount={albums?.length} savedCount={visibleSaved.length} favoriteCount={place.kind === 'favorites' ? size ?? undefined : undefined} />
+          openTrash={() => { setDrawer(null); trash.openBin(); }} trashCount={trash.count}
+          albumCount={albums?.length} savedCount={visibleSaved.length} favoriteCount={place.kind === 'favorites' && !s.kind ? size ?? undefined : undefined} />
         <div className="workspace" inert={treeOpen || infoOpen}>
           <div ref={trail} className="trail hrow">
             {up && <Action icon={ArrowUp} label="上一级" className="smallIcon up" onClick={() => open(up)} />}
@@ -368,6 +405,7 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
               {hasMedia && <>
                 <div className="fileBar hrow">
                   <div className="sectionTitle">{s.deep ? '所有层级' : '媒体'}<small>{count}</small></div>
+                  <TypeBar kind={s.kind} onKind={kind => { if (kind !== s.kind) filter({ kind }); }} />
                   <div className="hrow barActions">
                     {current && (cards.length > 0 || s.deep) && <Action icon={Layers} label="包含子文件夹" caption="含子目录"
                       aria-pressed={s.deep} className={cn('framed', s.deep && 'lit')} onClick={() => filter({ deep: !s.deep })} />}
@@ -382,13 +420,16 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
                 {data.mediaFailed ? <div className="empty" role="alert">无法读取媒体<button type="button" onClick={data.retry}>重试</button></div>
                   : data.mediaLoading ? <div className="empty" aria-busy>正在读取媒体…</div>
                   : items.length > 0 ? <div className={cn('fileGrid', s.list ? 'list' : 'tiles')}>
-                    {items.map((m) => <FileCard item={m} key={m.id} active={active?.id === m.id} checked={marks.has(m.id)}
-                      onCheck={() => mark([m], true)} onMore={() => actions.setPopup({ kind: 'more', item: m })}
+                    {items.map((m) => <FileCard showMore={!!move && !picking} item={m} key={m.id} active={active?.id === m.id} checked={marks.has(m.id)}
+                      onCheck={() => mark([m], true)} onMore={() => { if (!picking) actions.setPopup({ kind: 'more', item: m }); }}
                       onSelect={(double) => {
                         if (picking) mark([m], true);
                         else if (narrow || active?.id === m.id || double) view(m);
                         else update({ focus: m.id });
                       }} />)}
+                  </div> : s.kind ? <div className="empty">
+                    <Folder /><b>当前范围内没有{badge[s.kind]}</b>
+                    <Action icon={Grid2X2} label="显示全部类型" caption="显示全部类型" onClick={() => filter({ kind: undefined })} />
                   </div> : <div className="empty">
                     <Folder />
                     <b>{current && cards.length && !s.deep ? '媒体分布在子文件夹里' : '这个位置还没有媒体'}</b>
@@ -402,10 +443,11 @@ function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, save
               </>}
             </>}
           </div>
-          <SelectionBar extra={data.album?.kind==='manual' ? <RemoveFromAlbum key={data.album.id} id={data.album.id} items={selected} clear={clearSelection}/> : null} selected={selected} actions={actions} cancel={cancelSelection} selectPage={() => mark(items)} />
+          <SelectionBar move={move} extra={data.album?.kind==='manual' ? <RemoveFromAlbum key={data.album.id} id={data.album.id} items={selected} clear={clearSelection}/> : null} selected={selected} actions={actions} cancel={cancelSelection} selectPage={() => mark(items)} />
         </div>
         <Inspector visible={compactInfo ? infoOpen : !hideInfo} title={title} item={active} commands={commands} close={right} />
       </div>
+      {trash.controls}
       <LibraryDialog steps={steps} open={open} albums={albums ?? []} commands={commands} />
       {actions.batch && actions.canBatch && <BatchCreateDialog items={actions.batch} onClose={() => actions.setBatch(null)}
         onCreated={() => {

@@ -11,7 +11,7 @@ const listeners = new Set<Listener>();
 let source: EventSource | null = null;
 
 /** 媒体集合变化时需要失效的查询。 */
-const LIBRARY_QUERIES = ['listMedia', 'buckets', 'facets', 'folders', 'folderTree', 'favoriteFolders', 'memories'] as const;
+const LIBRARY_QUERIES = ['listMedia', 'listTrash', 'buckets', 'facets', 'folders', 'folderTree', 'favoriteFolders', 'memories'] as const;
 const resetAccess = () => {
   thumbMemory.clear(); reloadForAccessChange();
 };

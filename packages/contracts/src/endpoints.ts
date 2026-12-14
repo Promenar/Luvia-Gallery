@@ -89,6 +89,10 @@ export const endpoints = {
   unignoreMediaFailure: d({ method: 'POST', path: '/api/v2/admin/media-failures/:id/unignore', auth: 'admin', body: Ad.MediaFailureSource, response: z.object({ success: z.literal(true) }) }),
   retryMediaFailure: d({ method: 'POST', path: '/api/v2/admin/media-failures/:id/retry', auth: 'admin', body: Ad.MediaFailureSource, response: z.object({ jobId: z.string() }) }),
   deleteMedia: d({ method: 'DELETE', path: '/api/v2/admin/media/:id', auth: 'admin', body: Ad.DeleteMediaBody, response: Ad.DeleteMediaResult }),
+  trashMedia: d({ method: 'POST', path: '/api/v2/admin/trash', auth: 'admin', body: Ad.TrashMediaBody, response: Ad.TrashBatchResult }),
+  listTrash: d({ method: 'GET', path: '/api/v2/admin/trash', auth: 'admin', query: Ad.TrashQuery, response: Ad.TrashList }),
+  restoreTrash: d({ method: 'POST', path: '/api/v2/admin/trash/restore', auth: 'admin', body: Ad.RestoreTrashBody, response: Ad.TrashBatchResult }),
+  trashThumbnail: d({ method: 'GET', path: '/api/v2/admin/trash/:id/thumbnail', auth: 'admin', response: null }),
 
   // 图像修复编辑器（写操作仅管理员会话）
   editorCapabilities: d({ method: 'GET', path: '/api/v2/editor/capabilities', auth: 'admin', response: E.EditorCapabilities }),

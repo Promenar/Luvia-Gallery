@@ -12,6 +12,7 @@ import { BATCH_LIMIT } from './model';
 
 export type Popup =
   | { kind: 'steps' }
+  | { kind: 'selection'; items: MediaItem[] }
   | { kind: 'more'; item: MediaItem }
   | { kind: 'album'; items: MediaItem[] }
   | { kind: 'copy'; value: string };

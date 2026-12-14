@@ -25,6 +25,7 @@ import { WatchRuntime } from './watch-runtime.ts';
 import { startWatchLoop } from './watch-loop.ts';
 import { flushLibraryEvents } from './watch-events.ts';
 import { pruneMediaPriorities } from '../core/media-cache.ts';
+import { recoverMediaTrash } from '../core/media-trash.ts';
 
 installFatalHandlers('worker');
 const runtime = await openRuntime();
@@ -84,6 +85,10 @@ const priorityTimer = setInterval(() => { try { pruneMediaPriorities(runtime.db)
 priorityTimer.unref();
 const folderTimer = setInterval(() => { try { flushMetadataFolders(runtime.db); } catch { logger.warn('目录统计恢复失败'); } }, 5000);
 folderTimer.unref();
+const recoverTrash = () => { try { recoverMediaTrash(runtime.db); } catch { logger.warn('回收站对账失败，将在下一轮重试'); } };
+recoverTrash();
+const trashTimer = setInterval(recoverTrash, 5000);
+trashTimer.unref();
 let maintaining = false; let maintenance: Promise<void> = Promise.resolve();
 const maintenanceTimer = setInterval(() => {
   if (maintaining) return;
@@ -130,6 +135,7 @@ try {
 } finally {
   stopController.abort();
   clearInterval(heartbeatTimer);
+  clearInterval(trashTimer);
   clearInterval(pruneTimer);
   await pruneTask;
   await watchLoop.stop();

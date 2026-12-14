@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import type { EditorCapabilities, EditorJob, EditorMaskInput, EditorModel, SaveEditorCopyResult } from '@luvia/contracts';
 import { editorMaskUrl, editorResultUrl } from '@luvia/contracts';
 import { mediaId, secureMediaPath, virtualPath } from '../core/paths.ts';
+import { reservedMediaId } from '../core/media-identity.ts';
 import { appendLibraryChange } from '../core/library-changes.ts';
 import { materializeFolders } from '../worker/scan.ts';
 import { publishLibraryEvent } from '../worker/watch-events.ts';
@@ -618,12 +619,15 @@ export class EditorQueue {
     const folder = virtualPath(file.library_id, folderRelative === '.' ? '' : folderRelative);
     const name = path.basename(target);
     const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-    const newId = mediaId(file.library_id, relative);
     const identity = statFields(await stat(target, { bigint: true }));
+    let newId = mediaId(file.library_id, relative);
     try {
-      this.db.prepare(`INSERT INTO files(id,library_id,relative_path,folder,name,mime,media_type,size,modified_at,taken_at,taken_at_source,width,height,mtime_ms,dev,ino)
-        VALUES (?,?,?,?,?,?,'image',?,?,?,?,?,?,?,?,?)`).run(newId, file.library_id, relative, folder, name, mime,
-        written.size, Math.floor(written.mtimeMs / 1000), file.taken_at, file.taken_at_source, meta.width, meta.height, identity.mtimeMs, identity.dev, identity.ino);
+      this.db.transaction(() => {
+        if (reservedMediaId(this.db, newId)) newId = randomUUID();
+        this.db.prepare(`INSERT INTO files(id,library_id,relative_path,folder,name,mime,media_type,size,modified_at,taken_at,taken_at_source,width,height,mtime_ms,dev,ino)
+          VALUES (?,?,?,?,?,?,'image',?,?,?,?,?,?,?,?,?)`).run(newId, file.library_id, relative, folder, name, mime,
+          written.size, Math.floor(written.mtimeMs / 1000), file.taken_at, file.taken_at_source, meta.width, meta.height, identity.mtimeMs, identity.dev, identity.ino);
+      }).immediate();
     } catch {
       // 文件已经写入磁盘；索引交给下一次扫描/监控，不能谎称已完整入库。
       return { status: 'pending', mediaId: null, name, folder };

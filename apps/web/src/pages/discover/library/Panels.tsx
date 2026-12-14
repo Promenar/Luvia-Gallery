@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Album, Bookmark, Brush, CheckCheck, Copy, Crosshair, Download, Expand, FileArchive, Folder, FolderOpen, Folders, Heart, Plus, X } from 'lucide-react';
+import { Album, Bookmark, Brush, CheckCheck, Copy, Crosshair, Download, Ellipsis, Expand, FileArchive, Folder, FolderOpen, Folders, Heart, Plus, Trash2, X } from 'lucide-react';
 import type { Album as AlbumInfo, MediaItem } from '@luvia/contracts';
 import { Dialog, DialogContent, DialogTitle } from '@/components/kit/dialog';
 import { Input } from '@/components/kit/input';
@@ -17,6 +17,8 @@ export interface Commands {
   reveal: (item: MediaItem) => void;
   view: (item: MediaItem, edit?: boolean) => void;
   location: (item: MediaItem) => string;
+  move?: (items: MediaItem[]) => void;
+  picking?: boolean;
 }
 
 function FileActions({ item, commands, menu = false }: { item: MediaItem; commands: Commands; menu?: boolean }) {
@@ -43,10 +45,12 @@ function FileActions({ item, commands, menu = false }: { item: MediaItem; comman
   const like = <Action icon={Heart} label={item.favorite ? '取消收藏' : '收藏文件'} disabled={busy} aria-pressed={item.favorite}
     caption={menu ? item.favorite ? '取消收藏' : '收藏' : undefined}
     className={cn(menu ? 'fullBtn' : 'smallIcon', item.favorite && 'lit')} onClick={close(() => toggleLike([item]))} />;
-  return menu ? <>{source}{locate}{repair}{download}{like}{album}{bookmark}{clipboard}</> : (
+  const recycle = commands.move && <Action icon={Trash2} label="移入回收站" caption={menu ? '移入回收站' : undefined}
+    className={menu ? 'fullBtn warm' : 'framed warm'} disabled={commands.picking || busy} onClick={close(() => commands.move?.([item]))} />;
+  return menu ? <>{source}{locate}{repair}{download}{like}{album}{bookmark}{clipboard}{recycle}</> : (
     <>
       <div className="infoName hrow"><strong title={item.name}>{item.name}</strong>{like}</div>
-      <div className="infoActions hrow">{repair}{download}{album}</div>
+      <div className="infoActions hrow">{repair}{download}{album}{recycle}</div>
       <div className="details">
         <div><span>类型</span><b>{badge[item.mediaType]}</b></div>
         <div><span>{item.mediaType === 'audio' ? '时长' : '尺寸'}</span><b>{measurement(item)}</b></div>
@@ -78,13 +82,14 @@ export function Inspector({ title, commands, item, close, visible }: {
   );
 }
 
-export function SelectionBar({ actions, selected, selectPage, cancel, extra }: {
+export function SelectionBar({ actions, selected, selectPage, cancel, extra, move }: {
   extra?: React.ReactNode;
+  move?: Commands['move'];
   actions: LibraryActions; selected: MediaItem[]; selectPage: () => void; cancel: () => void;
 }) {
   const allLiked = selected.length > 0 && selected.every((m) => m.favorite);
   return (
-    <div className={cn('batch hrow', selected.length && 'on')} role="toolbar" aria-label="批量操作" inert={!selected.length}>
+    <div className={cn('batch hrow', selected.length && 'on', move && 'trashTools')} role="toolbar" aria-label="批量操作" inert={!selected.length}>
       <strong>已选 {num(selected.length)}</strong>
       <Action icon={CheckCheck} label="选择本页" caption="本页" onClick={selectPage} />
       <Action icon={Heart} label={allLiked ? '批量取消收藏' : '批量收藏'} caption={allLiked ? '取消收藏' : '收藏'}
@@ -93,6 +98,11 @@ export function SelectionBar({ actions, selected, selectPage, cancel, extra }: {
       {extra}
       <Action icon={FileArchive} label="打包下载" caption="下载" onClick={() => actions.archive(selected)} disabled={actions.busy} />
       {actions.canBatch && <Action icon={Brush} label="批量修复" caption="修复" onClick={() => void actions.prepareBatch(selected)} disabled={actions.busy} />}
+      {move && <>
+        <Action className="warm" icon={Trash2} label="批量移入回收站" caption="删除" disabled={actions.busy} onClick={() => move(selected)} />
+        <Action className="extraBatch" icon={Ellipsis} label="更多批量操作" disabled={actions.busy}
+          onClick={() => actions.setPopup({ kind: 'selection', items: selected })} />
+      </>}
       <Action icon={X} label="取消选择" onClick={cancel} />
     </div>
   );
@@ -128,7 +138,7 @@ export function LibraryDialog({ steps, open, albums, commands }: {
   if (popup && popup !== last) setLast(popup);
   const panel = popup ?? last;
   if (!panel) return null;
-  const title = panel.kind === 'album' ? panel.items.length ? '加入相册' : '新建相册'
+  const title = panel.kind === 'selection' ? '已选 ' + num(panel.items.length) + ' 项' : panel.kind === 'album' ? panel.items.length ? '加入相册' : '新建相册'
     : panel.kind === 'more' ? panel.item.name : panel.kind === 'steps' ? '前往上级目录' : '复制路径';
   const close = () => { if (!actions.album.isPending) setPopup(null); };
   return (
@@ -139,6 +149,15 @@ export function LibraryDialog({ steps, open, albums, commands }: {
           <Action label="关闭面板" icon={X} className="smallIcon" onClick={close} />
         </div>
         <div className="popBody">
+          {panel.kind === 'selection' && <>
+            <Action icon={Heart} label="批量切换收藏" className="fullBtn" caption={panel.items.every(m => m.favorite) ? '取消收藏' : '收藏'}
+              onClick={() => { close(); actions.toggleLike(panel.items); }} />
+            <Action icon={Album} label="加入相册" className="fullBtn" caption="加入相册" onClick={() => actions.addAlbum(panel.items)} />
+            <Action icon={FileArchive} label="下载所选" className="fullBtn" caption="打包下载"
+              onClick={() => { close(); actions.archive(panel.items); }} />
+            {actions.canBatch && <Action icon={Brush} label="修复所选" className="fullBtn" caption="批量修复"
+              onClick={() => { close(); void actions.prepareBatch(panel.items); }} />}
+          </>}
           {panel.kind === 'more' && <>
             <div className="moreInfo">
               <Picture item={panel.item} />

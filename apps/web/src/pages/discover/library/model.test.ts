@@ -58,3 +58,17 @@ describe('资料库导航', () => {
     expect(allowFolder('a/x', [])).toBe(false);
   });
 });
+
+describe('类型筛选与定位', () => {
+  it('在各个远端范围的分页查询中携带类型，跨目录继承，精确定位文件时解除筛选', () => {
+    const start = initialDesk(directory('a/x'));
+    const now = { ...start.now, kind: 'video' as const, deep: true };
+    expect(mediaQuery(now)).toMatchObject({ types: ['video'], folder: 'a/x', recursive: true });
+    expect(mediaQuery({ ...now, place: { kind: 'favorites' } })?.types).toEqual(['video']);
+    const sibling = visit({ ...start, now }, 80, directory('a/y'));
+    expect(sibling.now.kind).toBe('video');
+    expect(visit(sibling, 0, directory('a/x'), 'target').now.kind).toBeUndefined();
+    expect(visit(sibling, 0, 'back').now.kind).toBe('video');
+    expect(pageItems({ ...now, targetId: 'target' }, [], { ...item('target'), mediaType: 'image' })).toEqual([]);
+  });
+});

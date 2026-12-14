@@ -1,6 +1,6 @@
-import { useContext, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type ComponentProps } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Album, AudioLines, Check, Folder, ImageOff, Play, Square, type LucideIcon } from 'lucide-react';
+import { Album, AudioLines, Check, Ellipsis, Folder, ImageOff, Play, Square, type LucideIcon } from 'lucide-react';
 import { mediaUrls, type MediaItem, type MediaListQuery } from '@luvia/contracts';
 import { Button } from '@/components/kit/button';
 import { formatDuration, thumbhashUrl } from '@/components/media/Thumb';
@@ -26,6 +26,33 @@ export const badge = { image: '图片', video: '视频', audio: '音频' };
 export const measurement = (m: MediaItem) => m.mediaType === 'audio' ? formatDuration(m.durationSec) || '—'
   : m.width && m.height ? m.width + ' × ' + m.height : '—';
 
+const palettes = [
+  ['#132866', '#25559c', '#36d3dc'], ['#261643', '#7d548f', '#f49e9f'], ['#123951', '#2d7276', '#87b7ab'],
+];
+
+// 按文件名绘制装饰封面。打开列表无需加载或解码音轨。
+export function AudioArt({ name, className }: { name: string; className: string }) {
+  const id = useId();
+  const title = name.replace(/\.[^.]+$/, '').replace(/_\d{6,}$/, '') || name;
+  const tone = Array.from(title).reduce((h, ch) => h + ch.charCodeAt(0), 0) % palettes.length;
+  const colors = palettes[tone]!;
+  const bars = Array.from({ length: 72 }, (_, j) => {
+    const height = 9 + (.3 + .7 * Math.sin(j / 7 + tone) ** 2) * 150 * Math.abs(Math.sin((j + 1) * 79.7 + tone));
+    return 'M' + (25 + j * 4.9).toFixed(1) + ',' + (229 - height / 2).toFixed(1) + 'v' + height.toFixed(1);
+  });
+  return (
+    <svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice" className={className + ' audio-art'} aria-hidden>
+      <defs><linearGradient id={id} x1="4%" y1="0%" x2="80%" y2="100%">
+        {colors.map((color,i) => <stop key={color} offset={[0,.57,1][i]} stopColor={color} />)}
+      </linearGradient></defs>
+      <rect width="400" height="400" fill={'url(#' + id + ')'} />
+      <text x="65" y="94" fontSize="33" fontWeight="600" fill="#e6faff">{Array.from(title).slice(0, 8).join('')}</text>
+      <text x="67" y="126" fontFamily="monospace" fontSize="18" fill="#e6faff">LUVIA　/　0{tone + 1}</text>
+      <path d={bars.join('')} stroke="#befdf5" opacity=".88" strokeWidth="2.8" />
+    </svg>
+  );
+}
+
 export function Picture({ item, preview = false }: { item: MediaItem; preview?: boolean }) {
   const [failed, setFailed] = useState('');
   const [clear, setClear] = useState('');
@@ -36,7 +63,7 @@ export function Picture({ item, preview = false }: { item: MediaItem; preview?: 
     const timer = setTimeout(() => setClear(medium), 240);
     return () => clearTimeout(timer);
   }, [medium, item.mediaType, preview]);
-  if (item.mediaType === 'audio') return <div className="picture missing"><AudioLines /></div>;
+  if (item.mediaType === 'audio') return <AudioArt className="picture" name={item.name} />;
   const src = preview && clear === medium && failed !== medium ? medium : small;
   const placeholder = thumbhashUrl(item);
   return failed === small ? <div className="picture missing"><ImageOff /></div> : (
@@ -120,9 +147,10 @@ interface FileProps {
   onCheck: () => void;
   onSelect: (double: boolean) => void;
   onMore: () => void;
+  showMore?: boolean;
 }
 
-export function FileCard({ item, active, checked, onCheck, onSelect, onMore }: FileProps) {
+export function FileCard({ item, active, checked, onCheck, onSelect, onMore, showMore }: FileProps) {
   return (
     <div className={cn('fileCard', { active, checked })} data-id={item.id}
       onContextMenu={(e) => { e.preventDefault(); onMore(); }}>
@@ -130,10 +158,11 @@ export function FileCard({ item, active, checked, onCheck, onSelect, onMore }: F
         onClick={(e) => onSelect(e.detail === 2)}>
         <div className="shot">
           <Picture item={item} />
-          {item.mediaType === 'video' && <em><Play /></em>}
+          {item.mediaType !== 'image' && <em>{item.mediaType === 'video' ? <Play /> : <AudioLines />}</em>}
         </div>
         <span>{item.name}</span><small>{badge[item.mediaType]}</small><small>{measurement(item)}</small>
       </button>
+      {showMore && <Action className="dotsFor" icon={Ellipsis} label={'更多操作 ' + item.name} onClick={onMore} />}
       <Action className="selectOne" icon={checked ? Check : Square} label={(checked ? '取消选择 ' : '选择 ') + item.name}
         aria-pressed={checked} onClick={onCheck} />
     </div>

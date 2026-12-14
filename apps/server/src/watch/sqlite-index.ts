@@ -6,6 +6,7 @@ import { lstat } from 'node:fs/promises';
 import { lookup } from 'mime-types';
 import type { LibraryChangedEvent } from '@luvia/contracts';
 import { mediaId, virtualPath } from '../core/paths.ts';
+import { reservedMediaId } from '../core/media-identity.ts';
 import { appendLibraryChange } from '../core/library-changes.ts';
 import { moveDirectoryPaths } from '../core/directory-move.ts';
 import type { IndexedRecord, LibraryIndexPort, WatchLibraryChange } from './coordinator.ts';
@@ -125,6 +126,13 @@ export class SqliteLibraryIndex implements LibraryIndexPort {
       this.options.assertLease?.();
       if (this.db.prepare('SELECT 1 FROM scan_locks WHERE library_id=? AND lease_expires_at>unixepoch()').get(this.libraryId)) throw new ScanLockedError();
       if (this.db.prepare("SELECT 1 FROM editor_overwrites WHERE library_id=? AND status='pending' LIMIT 1").get(this.libraryId)) throw new ScanLockedError();
+      const pendingPaths = [pending.path, pending.oldPath].filter((value): value is string => value !== null);
+      if (pendingPaths.some((relative) => !!this.db.prepare(`SELECT 1 FROM media_trash WHERE library_id=?
+        AND phase IN ('moving','trashed','restoring') AND phase<>'trashed'
+        AND (relative_path=? OR (? AND relative_path>=? AND relative_path<?)) LIMIT 1`)
+        .get(this.libraryId, relative, Number(pending.isDir), relative ? `${relative}/` : '', relative ? `${relative}0` : '\uffff'))) {
+        throw new ScanLockedError();
+      }
       const protectedMedia = (pending.mediaId && this.db.prepare("SELECT 1 FROM editor_overwrites WHERE media_id=? AND status='attention' LIMIT 1").get(pending.mediaId)) ||
         [pending.path, pending.oldPath].filter((value): value is string => value !== null).some((relative) => {
           if (!pending.isDir) return !!this.db.prepare("SELECT 1 FROM editor_overwrites WHERE library_id=? AND relative_path=? AND status='attention' LIMIT 1").get(this.libraryId, relative);
@@ -192,13 +200,23 @@ export class SqliteLibraryIndex implements LibraryIndexPort {
           .run(virtualPath(this.libraryId, directory.relative), this.libraryId, virtualPath(this.libraryId, parentOf(directory.relative)),
             path.posix.basename(directory.relative), directory.dev, directory.ino, directory.mtimeMs);
       }
-      while (id && this.db.prepare('SELECT 1 FROM files WHERE id=?').get(id)) id = randomUUID();
+      while (id && (this.db.prepare('SELECT 1 FROM files WHERE id=?').get(id) || reservedMediaId(this.db, id))) id = randomUUID();
       pending.mediaId = id;
       if (entry.isDir) {
         this.db.prepare('DELETE FROM scan_expiry_logged WHERE library_id=? AND path=?').run(this.libraryId, entry.path);
         this.db.prepare('INSERT INTO folders(path,library_id,parent,name,dev,ino,mtime_ms) VALUES (?,?,?,?,?,?,?)')
           .run(virtual, this.libraryId, parent, path.posix.basename(entry.path), identity(entry.dev), identity(entry.ino), entry.mtimeMs);
       } else {
+        if (this.db.prepare(`SELECT 1 FROM media_trash WHERE library_id=? AND relative_path=?
+          AND phase IN ('moving','trashed','restoring')`).get(this.libraryId, entry.path)) {
+          const library = this.db.prepare('SELECT root FROM libraries WHERE id=?').get(this.libraryId) as { root: string };
+          try {
+            const actual = lstatSync(path.join(library.root, entry.path), { bigint: true });
+            const fields = statFields(actual);
+            if (!actual.isFile() || fields.dev !== identity(entry.dev) || fields.ino !== identity(entry.ino) ||
+                fields.size !== entry.size || fields.mtimeMs !== entry.mtimeMs) throw new ScanLockedError();
+          } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new ScanLockedError(); throw error; }
+        }
         const kind = mediaType(entry.path); const seconds = Math.floor(entry.mtimeMs / 1000);
         this.db.prepare(`INSERT INTO files(id,library_id,relative_path,folder,name,mime,media_type,size,modified_at,taken_at,taken_at_source,dev,ino,mtime_ms,head_hash)
           VALUES (?,?,?,?,?,?,?,?,?,?,'mtime',?,?,?,?)`).run(id, this.libraryId, entry.path, parent, path.posix.basename(entry.path), lookup(entry.path) || 'application/octet-stream', kind,
@@ -318,7 +336,9 @@ export class SqliteLibraryIndex implements LibraryIndexPort {
     let missingMedia = 0;
     this.begin({ kinds: ['missing'], oldPath: null, path: old.path, isDir: old.isDir, mediaId: old.mediaId }, () => {
       this.verify(old);
-      if (!old.isDir && old.mediaId && this.db.prepare("SELECT 1 FROM editor_overwrites WHERE media_id=? AND status='saved' LIMIT 1").get(old.mediaId)) {
+      if (!old.isDir && old.mediaId && (
+        this.db.prepare("SELECT 1 FROM editor_overwrites WHERE media_id=? AND status='saved' LIMIT 1").get(old.mediaId) ||
+        this.db.prepare("SELECT 1 FROM media_trash WHERE media_id=? AND phase='restored' LIMIT 1").get(old.mediaId))) {
         const library = this.db.prepare('SELECT root FROM libraries WHERE id=?').get(this.libraryId) as { root: string } | undefined;
         try {
           if (library) { lstatSync(path.join(library.root, old.path)); throw new Error('磁盘快照已变化'); }

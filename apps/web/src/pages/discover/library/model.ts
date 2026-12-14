@@ -1,4 +1,4 @@
-import type { MediaItem, MediaListQuery, MediaSort } from '@luvia/contracts';
+import type { MediaItem, MediaListQuery, MediaSort, MediaType } from '@luvia/contracts';
 import type { ViewerScope } from '@/stores/viewer';
 
 export const PAGE_SIZE = 48;
@@ -12,6 +12,7 @@ export type Place =
 
 export interface Desk {
   place: Place;
+  kind?: MediaType;
   deep: boolean;
   reverse: boolean;
   list: boolean;
@@ -60,7 +61,10 @@ export function visit(nav: Navigation, scroll: number, dest: Destination, target
   return {
     past: same ? past : [...past.slice(-39), here],
     future: [],
-    now: { ...initialDesk(dest, targetId).now, list: here.list },
+    now: {
+      ...initialDesk(dest, targetId).now, list: here.list,
+      kind: !targetId && dest.kind === 'folder' && here.place.kind === 'folder' ? here.kind : undefined,
+    },
   };
 }
 
@@ -71,8 +75,8 @@ export function changePage(desk: Desk, direction: 1 | -1, next?: string | null):
   return { ...desk, cursors, focus: undefined, scroll: 0 };
 }
 
-export function mediaQuery({ place, deep, reverse }: Desk, preference: MediaSort = 'taken_desc'): MediaListQuery | undefined {
-  const base = { sort: reverse ? (preference === 'taken_asc' ? 'taken_desc' : 'taken_asc') : preference, limit: PAGE_SIZE } as const;
+export function mediaQuery({ place, deep, reverse, kind }: Desk, preference: MediaSort = 'taken_desc'): MediaListQuery | undefined {
+  const base = { ...(kind && { types: [kind] }), sort: reverse ? (preference === 'taken_asc' ? 'taken_desc' : 'taken_asc') : preference, limit: PAGE_SIZE } as const;
   switch (place.kind) {
     case 'folder':
       return place.path ? { ...base, scope: 'folder', folder: place.path, recursive: deep || undefined } : undefined;
@@ -85,7 +89,7 @@ export function mediaQuery({ place, deep, reverse }: Desk, preference: MediaSort
 
 export function pageItems(desk: Desk, entries: MediaItem[], target?: MediaItem) {
   if (desk.place.kind === 'folder' && !desk.cursors.length && target && target.id === desk.targetId &&
-      target.folder === desk.place.path && !entries.some((item) => item.id === target.id)) {
+      (!desk.kind || desk.kind === target.mediaType) && target.folder === desk.place.path && !entries.some((item) => item.id === target.id)) {
     return [target, ...entries];
   }
   return entries;

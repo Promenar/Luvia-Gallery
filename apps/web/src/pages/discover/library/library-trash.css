@@ -1,0 +1,79 @@
+/* 文件夹复用资料库控件。工具按工作区宽度收起，删除保留独立入口。 */
+.lv06-library {
+  & .mediaFile .shot svg.audio-art, & .peekFile svg.audio-art {width:100%;height:100%}
+  .workspace { container: library-space / inline-size }
+  .fileBar { gap:12px }
+  .barActions { margin-left:auto }
+  .fileCard button.dotsFor {
+    color:white;position:absolute;right:5px;top:5px;min-height:28px;min-width:30px;padding:0;
+    background:#0b111bc9;border-color:#ffffff25;opacity:0;pointer-events:none;transform:translateY(-3px);
+    transition:transform .21s var(--ease),opacity .16s,background .16s;
+  }
+  .fileCard:hover button.dotsFor, .fileCard button.dotsFor:focus-visible { opacity:1;transform:none;pointer-events:auto }
+  .fileCard button.dotsFor:hover { background:#1f2935f0 }
+  .fileGrid.list .fileCard button.dotsFor { right:4px;top:50%;transform:translateY(-50%);background:none;opacity:1;pointer-events:auto }
+  .fileGrid.list .fileCard .mediaFile:has(~.dotsFor) { padding-right:49px }
+  .fileGrid.list .fileCard .shot { width:100%;overflow:hidden }
+  .fileGrid.list .shot em { inset:auto 5px 5px auto;width:23px;height:23px }
+  .fileGrid.list .fileCard .selectOne { top:50%;transform:translateY(-50%);left:10px }
+  .inspector .infoActions button { padding-inline:5px;gap:5px }
+  .inspector .infoActions button:has(+.warm), .inspector .infoActions button.warm { padding:0;flex:0 }
+  .batch.trashTools {max-width:calc(100% - 16px);gap:3px}
+  .batch.trashTools button { padding:0 8px;gap:6px }
+  .batch button.extraBatch { display:none }
+  .trashNotice {
+    position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));left:50%;z-index:6;
+    display:flex;align-items:center;gap:6px;width:max-content;max-width:calc(100% - 18px);
+    padding:7px 8px 7px 16px;border:1px solid #ffffff24;border-radius:15px;background:#252d38f7;
+    box-shadow:0 8px 32px #0008;font-size:13px;color:#f1f3f6;
+    opacity:0;visibility:hidden;transform:translate(-50%,12px);pointer-events:none;
+    transition:opacity .2s,visibility .2s,transform .35s var(--ease);
+  }
+  .trashNotice.on {opacity:1;visibility:visible;pointer-events:auto;transform:translate(-50%,0)}
+  &:has(.batch.on) .trashNotice {bottom:calc(88px + env(safe-area-inset-bottom))}
+  .trashNotice>svg {color:#b7d8f6}
+  .trashNotice>span {margin:0 7px 0 3px;white-space:nowrap}
+  .trashNotice button {padding:0 11px;min-height:36px;min-width:40px}
+  .trashNotice button.noticeUndo {color:#d5eaff;background:#b3d6fc12}
+  .trashNotice button.noticeHide {border-color:transparent;background:transparent;padding:0}
+  @container library-space (max-width:690px) {
+    .batch.trashTools button span {display:none}
+    .batch.trashTools button {padding:0}
+    .fileBar .kindBar {order:4;flex:1 0 100%}
+    .fileBar .kindBar button {flex:1}
+  }
+  @container library-space (max-width:435px) {
+    .batch.trashTools button.extraBatch,.batch.trashTools button:first-of-type {display:flex}
+    .batch.trashTools button:not(:first-of-type,.extraBatch,.warm,:last-child) {display:none}
+    .batch.trashTools button.warm span {display:inline}
+    .batch.trashTools button.warm {padding:0 10px}
+  }
+  @media (max-width:680px),(pointer:coarse) {
+    .fileCard button.dotsFor {width:44px;height:44px;min-width:44px;top:0;right:0;opacity:1;transform:none;pointer-events:auto;background:transparent;border:none;display:grid;place-items:center}
+    .fileCard button.dotsFor svg {box-sizing:content-box;padding:5px 7px;border:1px solid #ffffff38;background:#0c111acc;border-radius:8px}
+    .fileBar {gap:9px}
+    .fileBar .sectionTitle {font-size:13px}
+    .fileBar .kindBar button span {display:inline}
+    .inspector .infoActions button.warm,.trashNotice button {min-height:44px;min-width:44px}
+    .trashNotice {max-width:calc(100vw - 12px);font-size:12px;gap:3px;padding:5px 5px 5px 10px}
+    .trashNotice button {padding:0 7px}
+    .trashNotice>span {white-space:normal;margin:0 3px}
+    .trashNotice .noticeOpen svg {display:none}
+  }
+  @media(max-width:680px) {
+    .fileGrid.list .fileCard .mediaFile {grid-template-columns:53px minmax(0,1fr) auto;gap:11px}
+    .fileGrid.list .fileCard button.dotsFor {right:0;padding:0}
+    .fileGrid.list .fileCard .mediaFile:has(~.dotsFor) {padding-right:52px}
+  }
+  @media(max-width:380px) {
+    .trashNotice>svg,.trashNotice button:not(.noticeHide) svg,.fileBar .kindBar svg {display:none}
+    .batch.trashTools button.warm {padding-inline:5px}
+  }
+  @media(max-width:350px) {
+    .fileGrid.list .fileCard .mediaFile small {display:none}
+    .fileGrid.list .fileCard .mediaFile {grid-template-columns:53px minmax(0,1fr)}
+  }
+}
+.lv06-library .inspector button.warm,.lv06-library .batch button.warm,.lv06-pop button.warm {color:#ffb8ad}
+.lv06-pop .popBody button.fullBtn.warm {margin-top:9px;border:1px solid #ffc9b724;background:#ff765b0c}
+.lv06-library .inspector button.warm:hover,.lv06-library .batch button.warm:hover,.lv06-pop .popBody button.fullBtn.warm:hover {background:#f789741c;border-color:#ffb59a33}
