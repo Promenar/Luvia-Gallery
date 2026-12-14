@@ -100,7 +100,7 @@
   width: 17px;
   height: 17px;
 }
-.lv-field button:not(.df-primary):has(> svg:only-child),
+.lv-field button:not(.df-primary, .df-brand):has(> svg:only-child),
 .lv-field button.df-plain,
 .df-zoom button {
   padding: 0;
@@ -112,14 +112,18 @@
 }
 .lv-field .df-brand {
   gap: 10px;
+  background: transparent;
+  border: 0;
   letter-spacing: -1.7px;
   font:
     34px/1 Baskerville,
     'Times New Roman',
     serif;
-  padding-right: 14px;
+  padding: 0 14px 0 0;
 }
 .lv-field .df-brand svg {
+  width: 33px;
+  height: 33px;
   color: inherit;
 }
 .lv-field button.df-primary {
@@ -331,7 +335,7 @@
   .lv-field button i {
     display: none;
   }
-  .lv-field header section button:not(.df-primary) {
+  .lv-field header section button:not(.df-primary, .df-brand) {
     padding: 0;
   }
   .lv-field nav button {

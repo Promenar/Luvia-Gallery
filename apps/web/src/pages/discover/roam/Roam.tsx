@@ -7,7 +7,7 @@ import { toast } from 'sonner';
 import { mediaUrls, type MediaItem } from '@luvia/contracts';
 import { Button } from '@/components/kit/button';
 import type { ViewerScope } from '@/stores/viewer';
-import { useReducedMotion } from '@/pages/memories/hooks';
+import { useReducedMotion } from '@/theme/useReducedMotion';
 import { Frame } from './Frame';
 import { placeholder, usePlacement, Vista } from './motion';
 import { captions, sourcePlan, type Scene } from './sequence';

@@ -7,6 +7,8 @@ const item = (id: string, folder = 'a/x') => ({ id, folder }) as MediaItem;
 describe('资料库导航', () => {
   it('选择目录、改变层级与排序时，查询严格限定当前范围', () => {
     const desk = initialDesk(directory('a/x')).now;
+    expect(mediaQuery(desk,'name_asc')).toMatchObject({sort:'name_asc'});
+    expect(mediaQuery({...desk, reverse:true},'taken_asc')).toMatchObject({sort:'taken_desc'});
     expect(mediaQuery(desk)).toEqual({ scope: 'folder', folder: 'a/x', sort: 'taken_desc', limit: 48 });
     expect(mediaQuery({ ...desk, deep: true, reverse: true })).toMatchObject({ recursive: true, sort: 'taken_asc' });
     expect(mediaQuery({ ...desk, place: { kind: 'album', id: 'm' } })).toEqual({ scope: 'album', albumId: 'm', sort: 'taken_desc', limit: 48 });

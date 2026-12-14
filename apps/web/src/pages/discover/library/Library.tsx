@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSPropert
 import { useNavigate } from '@tanstack/react-router';
 import {
   ArrowLeft, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, Folder,
-  Grid2X2, Heart, Layers, List, PanelLeft, PanelRight, Pin, Play, Plus, Search, SquareCheck,
+  Grid2X2, Heart, Layers, List, PanelLeft, PanelRight, Pin, Play, Search, SquareCheck,
 } from 'lucide-react';
 import { thumbHashToAverageRGBA } from 'thumbhash';
 import { toast } from 'sonner';
@@ -17,12 +17,15 @@ import { useActions } from './actions';
 import { LibraryAccount, useLibraryData } from './data';
 import { Action, FileCard, FolderCard } from './Media';
 import { Inspector, LibraryDialog, SelectionBar, type Commands } from './Panels';
+import { AlbumTools, RemoveFromAlbum } from './AlbumTools';
 import { Sidebar, usePins } from './Sidebar';
-import { allowFolder, changePage, directory, initialDesk, num, PAGE_SIZE, placeKey, selectScope, SELECTION_LIMIT, visit, type Desk, type Destination } from './model';
+import { allowFolder, changePage, directory, initialDesk, num, PAGE_SIZE, placeKey, selectScope, SELECTION_LIMIT, visit, type Desk, type Destination, type Place } from './model';
 import './library.css';
 
 export interface LibraryProps {
   initialPath?: string;
+  initialPlace?: Place;
+  onAlbumRemoved?: (id:string)=>void;
   target?: MediaItem;
   saved: MediaItem[];
   onStash: (m: MediaItem) => void;
@@ -65,10 +68,22 @@ function useNarrow(width: number) {
   return matches;
 }
 
-function Browser({ user, initialPath, target, saved, onStash, onClose, returnLabel, onLocate,
+function Browser({ user, initialPath, initialPlace, onAlbumRemoved, target, saved, onStash, onClose, returnLabel, onLocate,
   onRoam, onView, onSearch, onPathChange }: LibraryProps & { user: User }) {
   const navigate = useNavigate();
-  const [nav, setNav] = useState(() => initialDesk(directory(target?.folder ?? initialPath ?? ''), target?.id));
+  const initial = target ? directory(target.folder) : initialPlace ?? directory(initialPath ?? '');
+  const [nav, setNav] = useState(() => {
+    const start=initialDesk(initial,target?.id);
+    if(initial.kind==='folder' && initial.path && !target)start.now.deep=!!user.preferences?.folderIncludeSubfolders;
+    return start;
+  });
+  // 更换排序只清理依赖排序的游标，保留当前位置、选中项和置顶目录。
+  const [sort, setSort] = useState(user.preferences?.mediaSort);
+  if (sort !== user.preferences?.mediaSort) {
+    setSort(user.preferences?.mediaSort);
+    const reset = (desk: Desk): Desk => ({ ...desk, cursors: [], scroll: 0, reverse: false });
+    setNav({ past: nav.past.map(reset), now: reset(nav.now), future: nav.future.map(reset) });
+  }
   const s = nav.now;
   const { place } = s;
   const path = place.kind === 'folder' ? place.path : undefined;
@@ -87,11 +102,11 @@ function Browser({ user, initialPath, target, saved, onStash, onClose, returnLab
   const files = useRef<HTMLDivElement>(null);
   const trail = useRef<HTMLDivElement>(null);
   const lib = useRef<HTMLElement>(null);
-  const lastInput = useRef({ initialPath, target });
+  const lastInput = useRef({ target, location: placeKey(initial) });
   const restore = useRef<'top' | 'position' | 'target' | 'media' | null>(target ? 'target' : null);
   const loadingRoam = useRef<AbortController | null>(null);
   const visibleSaved = saved.filter((m) => allowFolder(m.folder, user.allowedPaths)).map(withFavorite);
-  const data = useLibraryData(s, visibleSaved);
+  const data = useLibraryData(s, visibleSaved, user.preferences);
   const { title, steps, up, cards, current, size, items, scope, next, neighbor } = data;
   const active = items.find((m) => m.id === s.focus) ?? items[0];
   const selected = [...marks.values()];
@@ -151,6 +166,8 @@ function Browser({ user, initialPath, target, saved, onStash, onClose, returnLab
     setDrawer(null);
     actions.setPopup(null);
     if (next === nav) return;
+    if(typeof dest!=='string' && dest.kind==='folder' && dest.path && !targetId)
+      next.now.deep=!!user.preferences?.folderIncludeSubfolders;
     cancelSelection();
     restore.current = targetId ? 'target' : typeof dest === 'string' ? 'position' : 'top';
     setNav(next);
@@ -169,10 +186,10 @@ function Browser({ user, initialPath, target, saved, onStash, onClose, returnLab
 
   useLayoutEffect(() => {
     const old = lastInput.current;
-    lastInput.current = { initialPath, target };
+    lastInput.current = { target, location:placeKey(initial) };
     if (target && target !== old.target) open(directory(target.folder), target.id);
-    else if (initialPath !== old.initialPath && (initialPath ?? '') !== path) open(directory(initialPath ?? ''));
-  }, [target, initialPath]);
+    else if(old.location!==placeKey(initial)&&placeKey(place)!==placeKey(initial))open(initial);
+  }, [target, initialPath, initialPlace]);
 
   useLayoutEffect(() => {
     if (trail.current) trail.current.scrollLeft = trail.current.scrollWidth;
@@ -328,9 +345,11 @@ function Browser({ user, initialPath, target, saved, onStash, onClose, returnLab
                       aria-pressed={!!current?.favorite} disabled={!canFavorite || folderFavorite.isPending}
                       onClick={() => folderFavorite.mutate({ path: actualPath, name: title, favorite: !current?.favorite })} />
                   </>}
-                  {place.kind === 'albums'
-                    ? <Action icon={Plus} label="新建相册" caption="新建相册" className="ivory" onClick={() => actions.addAlbum([])} />
-                    : <Action icon={Play} label="漫游当前范围" caption="漫游" className="ivory" onClick={() => void roam()} />}
+                  {(place.kind === 'albums'||data.album) && <AlbumTools key={placeKey(place)} album={data.album} leave={()=>{
+                    open({kind:'albums'});
+                    if (place.kind==='album')onAlbumRemoved?.(place.id);
+                  }}/>}
+                  {place.kind !== 'albums' && <Action icon={Play} label="漫游当前范围" caption="漫游" className="ivory" onClick={() => void roam()} />}
                 </div>
               </div>
               {cards.length > 0 && <>
@@ -383,7 +402,7 @@ function Browser({ user, initialPath, target, saved, onStash, onClose, returnLab
               </>}
             </>}
           </div>
-          <SelectionBar selected={selected} actions={actions} cancel={cancelSelection} selectPage={() => mark(items)} />
+          <SelectionBar extra={data.album?.kind==='manual' ? <RemoveFromAlbum key={data.album.id} id={data.album.id} items={selected} clear={clearSelection}/> : null} selected={selected} actions={actions} cancel={cancelSelection} selectPage={() => mark(items)} />
         </div>
         <Inspector visible={compactInfo ? infoOpen : !hideInfo} title={title} item={active} commands={commands} close={right} />
       </div>

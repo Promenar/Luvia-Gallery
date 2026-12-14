@@ -1,4 +1,4 @@
-import type { MediaItem, MediaListQuery } from '@luvia/contracts';
+import type { MediaItem, MediaListQuery, MediaSort } from '@luvia/contracts';
 import type { ViewerScope } from '@/stores/viewer';
 
 export const PAGE_SIZE = 48;
@@ -71,8 +71,8 @@ export function changePage(desk: Desk, direction: 1 | -1, next?: string | null):
   return { ...desk, cursors, focus: undefined, scroll: 0 };
 }
 
-export function mediaQuery({ place, deep, reverse }: Desk): MediaListQuery | undefined {
-  const base = { sort: reverse ? 'taken_asc' : 'taken_desc', limit: PAGE_SIZE } as const;
+export function mediaQuery({ place, deep, reverse }: Desk, preference: MediaSort = 'taken_desc'): MediaListQuery | undefined {
+  const base = { sort: reverse ? (preference === 'taken_asc' ? 'taken_desc' : 'taken_asc') : preference, limit: PAGE_SIZE } as const;
   switch (place.kind) {
     case 'folder':
       return place.path ? { ...base, scope: 'folder', folder: place.path, recursive: deep || undefined } : undefined;

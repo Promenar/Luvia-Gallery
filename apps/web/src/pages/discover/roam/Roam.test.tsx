@@ -6,7 +6,7 @@ import { call } from '@/lib/api';
 import { Roam } from './Roam';
 import { useDeck } from './useDeck';
 
-vi.mock('@/pages/memories/hooks', () => ({ useReducedMotion: () => true }));
+vi.mock('@/theme/useReducedMotion', () => ({ useReducedMotion: () => true }));
 vi.mock('@/lib/api', () => ({ call: vi.fn() }));
 
 function media(id: string, mediaType: MediaItem['mediaType'] = 'image'): MediaItem {

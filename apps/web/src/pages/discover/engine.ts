@@ -18,6 +18,7 @@ import {
   zoomAround,
 } from './geometry';
 import { Textures } from './textures';
+import { FieldGestures } from './gestures';
 
 type Tile = Print & { col: number; row: number; group: MediaGroup; item: MediaItem };
 type RecordPoint = { query: WindowQuery; camera: Camera; pin?: MediaGroup; item?: MediaItem };
@@ -77,8 +78,27 @@ export class FieldEngine {
   private label: HTMLDivElement;
   private lastLight?: CanvasImageSource;
   private reveal = false;
+  private intro?: number;
   private tip: HTMLDivElement;
   private fade?: Animation;
+  private pendingSnap = false;
+  private gestures = new FieldGestures({
+    enabled: () => !this.suspended && !document.hidden && !this.lift && this.press === undefined && !this.pointers.size,
+    bounds: () => this.root.getBoundingClientRect(),
+    scale: () => this.c.scale,
+    pan: (dx, dy, first) => {
+      if (first) this.push(this.state(), true);
+      this.pan(dx, dy);
+    },
+    zoom: (scale, at) => this.zoomAt(scale, at),
+    settle: () => {
+      if (!this.tween && metrics(this.c, this.width, this.height).amount >= 0.55) {
+        this.pendingSnap = true;
+      }
+      // 平铺不吸附，也需要在惯性结束后确认当前窗口仍有可见内容。
+      this.wake();
+    },
+  });
   private snapshot = '';
   private actions: Actions;
   private width = 0;
@@ -115,15 +135,19 @@ export class FieldEngine {
   pause(value: boolean) {
     this.suspended = value;
     if (value) {
-      this.fade?.cancel();
       this.hover = undefined;
       cancelAnimationFrame(this.tick);
       this.tick = 0;
       clearTimeout(this.timer);
+      this.stillAt = 0;
       this.cancel();
       this.bank.need([]);
       this.textures.request([]);
-    } else this.wake();
+    } else {
+      // 同一帧可能收到封面转交的捏合，此时 ResizeObserver 尚未回调。
+      if (!this.width || !this.height) this.measure();
+      this.wake();
+    }
   }
   close() {
     this.pause(true);
@@ -158,8 +182,9 @@ export class FieldEngine {
   private state(): RecordPoint {
     return { query: this.q, camera: { ...this.c }, pin: this.pin, item: this.focus?.item };
   }
-  private push(point = this.state()) {
-    if (point.item) limitHistory(this.back, point);
+  private push(point = this.state(), saveCamera = false) {
+    // 首屏窗口在途时也保留滑动起点，后退可直接恢复相机和固定组。
+    if (point.item || saveCamera) limitHistory(this.back, point);
     this.next = [];
   }
   history(forward = false) {
@@ -184,6 +209,21 @@ export class FieldEngine {
     this.wake();
   }
   private returnId?: string;
+  locate(item: MediaItem, group?: MediaGroup) {
+    if (!group?.items.length) {
+      this.jump({}, item);
+      return;
+    }
+    this.push();
+    this.restore({
+      query: { ...initialQuery, seed: seed(), position: Math.random() },
+      camera: { ...initialCamera, depth: this.c.depth },
+      pin: group,
+      item: group.items[0],
+    });
+    this.reveal = false;
+    if (!this.motion.matches) this.intro = -1;
+  }
   jump(patch: Partial<WindowQuery> = {}, item?: MediaItem) {
     this.push();
     const query = { ...this.q, seed: seed(), position: Math.random(), ...patch };
@@ -203,14 +243,28 @@ export class FieldEngine {
   resetZoom() {
     this.animate({ scale: 1 });
   }
-  zoom(factor: number, at?: Point) {
+  zoom(factor: number) {
     const base = this.tween?.to ?? this.c;
     const z = clamp(base.scale * factor, 0.34, 2.2);
+    this.animate({ ...base, scale: z }, 190);
+  }
+  private zoomAt(scale: number, at: Point) {
+    const z = clamp(scale, 0.34, 2.2);
+    if (z === this.c.scale) return;
     const t = this.find(at);
-    const target =
-      at && t ? { x: t.col, y: t.row, ratio: ratio(t.item), fx: (at.x - t.x) / t.w, fy: (at.y - t.y) / t.h } : undefined;
-    const to = at ? zoomAround(this.c, this.width, this.height, z, at, target) : { ...base, scale: z };
-    this.animate(to, 190);
+    const target = t
+      ? { x: t.col, y: t.row, ratio: ratio(t.item), fx: (at.x - t.x) / t.w, fy: (at.y - t.y) / t.h }
+      : undefined;
+    this.c = zoomAround(this.c, this.width, this.height, z, at, target);
+    this.moving();
+  }
+  private pan(dx: number, dy: number) {
+    const { sx, sy } = metrics(this.c, this.width, this.height);
+    const delta = { x: dx / sx, y: dy / sy };
+    this.c.x += delta.x;
+    this.c.y += delta.y;
+    this.moving();
+    return delta;
   }
   private land(tile: Tile, scale = this.c.scale) {
     this.animate({ x: tile.col, y: tile.row, scale }, 405);
@@ -281,7 +335,34 @@ export class FieldEngine {
       this.land(target, before.camera.scale);
     } else this.animate(before.camera);
   }
+  private stopReveal() {
+    this.reveal = false;
+    this.intro = undefined;
+    this.fade?.cancel();
+    this.fade = undefined;
+  }
+  interrupt = () => {
+    this.stopReveal();
+    this.gestures.cancel();
+    this.pendingSnap = false;
+  };
+  input = (event: Event) => {
+    if (this.suspended || document.hidden || this.lift || this.press !== undefined) return;
+    if (this.pointers.size) {
+      // 触屏由指针事件处理，避免同时触发浏览器页面缩放。
+      event.preventDefault();
+      return;
+    }
+    if (event.type === 'wheel' || event.type === 'gesturestart') {
+      this.stopReveal();
+      this.pendingSnap = false;
+      this.tween = undefined;
+      this.hover = undefined;
+    }
+    this.gestures.input(event);
+  };
   cancel() {
+    this.interrupt();
     clearTimeout(this.press);
     this.press = undefined;
     this.aim = undefined;
@@ -327,6 +408,7 @@ export class FieldEngine {
     }
     const d = this.drag;
     if (!d) {
+      if (this.gestures.active || this.intro !== undefined) return;
       this.hover = p;
       const tile = this.find(p);
       this.root.style.cursor = tile ? 'pointer' : 'grab';
@@ -343,17 +425,12 @@ export class FieldEngine {
     if (!d.moved) this.push();
     d.moved = true;
     this.hover = undefined;
-    const { sx, sy } = metrics(this.c, this.width, this.height);
-    const dx = (d.at.x - p.x) / sx,
-      dy = (d.at.y - p.y) / sy;
+    const delta = this.pan(d.at.x - p.x, d.at.y - p.y);
     const time = performance.now(),
       dt = Math.max(time - d.time, 10);
-    this.c.x += dx;
-    this.c.y += dy;
-    d.velocity = { x: dx / dt, y: dy / dt };
+    d.velocity = { x: delta.x / dt, y: delta.y / dt };
     d.at = p;
     d.time = time;
-    this.moving();
   }
   leave() {
     this.hover = undefined;
@@ -374,8 +451,14 @@ export class FieldEngine {
       }
     } else {
       const glide = !this.motion.matches && performance.now() - d.time < 80 ? 130 : 0;
-      const x = Math.round(this.c.x + clamp(d.velocity.x * glide, -3, 3)),
-        y = Math.round(this.c.y + clamp(d.velocity.y * glide, -3, 3));
+      const endX = this.c.x + clamp(d.velocity.x * glide, -3, 3);
+      const endY = this.c.y + clamp(d.velocity.y * glide, -3, 3);
+      if (metrics(this.c, this.width, this.height).amount < 0.55) {
+        if (glide) this.animate({ x: endX, y: endY }, 410);
+        return;
+      }
+      const x = Math.round(endX),
+        y = Math.round(endY);
       if (this.bank.at(x, y)) this.animate({ x, y }, 410);
       else if (this.focus) this.land(this.focus);
       else this.animate({ x: 0, y: 0 });
@@ -433,9 +516,47 @@ export class FieldEngine {
       this.bank.need([...grid.values()].sort((a, b) => distance(a) - distance(b)));
     this.tiles = tiles.sort((a, b) => a.order - b.order);
     clearCenter(this.tiles, w);
+    // 小库或受限账号可能在滑出首屏后只抽到重复项，等窗口都返回再复位。
+    if (!tiles.length && still && !this.gestures.active && !this.drag && !this.bank.pending && this.bank.at(0, 0)) {
+      this.pendingSnap = false;
+      this.animate({ x: 0, y: 0 }, 300);
+    }
+    // 等目标所在窗口可用再吸附，避免慢请求期间把首段平移拉回原点。
+    if (this.pendingSnap && still && this.bank.status !== 'loading') {
+      const focus = this.focus;
+      if (!this.bank.pending || this.bank.at(Math.round(this.c.x), Math.round(this.c.y))) {
+        this.pendingSnap = false;
+        if (focus && focus.distance > 0.001) this.land(focus);
+      }
+    }
     return still;
   }
 
+  private enter(time: number, focus: Tile) {
+    if (this.intro === undefined) return;
+    if (this.intro < 0) this.intro = time;
+    const ms = time - this.intro;
+    if (this.motion.matches || ms >= 980) {
+      this.intro = undefined;
+      return;
+    }
+    // 只调整本帧投影，保持相机和历史位置。中心先显影，周边按距中心的距离展开。
+    for (const t of this.tiles) {
+      const x = t.x + t.w / 2 - this.width / 2;
+      const y = t.y + t.h / 2 - this.height / 2;
+      const radius = Math.min(1, Math.hypot(x / this.width, y / this.height) * 1.45);
+      const front = t === focus;
+      const u = clamp(front ? ms / 920 : (ms - 60 - radius * 270) / 640, 0, 1);
+      const v = (1 - u) ** 3;
+      const k = front ? 1 + v * 0.23 : 1 - v * 0.19;
+      t.w *= k;
+      t.h *= k;
+      t.x = this.width / 2 + x * (1 - v * 0.13) - t.w / 2;
+      t.y = this.height / 2 + y * (1 - v * 0.13) - t.h / 2 + v * 10;
+      t.fade *= front ? 0.33 + 0.67 * spring(u * 2.6) : spring(u * 1.3);
+    }
+    this.wake();
+  }
   private paint(t: Tile, active: boolean, focus: boolean) {
     const ctx = this.ctx,
       m = t.item;
@@ -514,8 +635,9 @@ export class FieldEngine {
     this.tick = 0;
     if (!this.width || !this.height || this.suspended) return;
     const still = this.layout(time),
-      focus = this.focus,
-      active = this.find(this.lift ? this.aim : this.hover);
+      focus = this.focus;
+    if (focus) this.enter(time, focus);
+    const active = this.find(this.lift ? this.aim : this.hover);
     if (this.reveal && this.bank.status === 'ready') {
       this.reveal = false;
       this.fade?.cancel();

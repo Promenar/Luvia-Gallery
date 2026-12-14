@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { useCommandPalette } from './CommandPalette';
+import { useCommandPalette } from './overlays';
 
 /**
  * 页面顶部的悬浮命令条（双皮肤光学玻璃/画廊材质，居中悬浮在内容与渐进模糊光幕之上）。

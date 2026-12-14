@@ -1,9 +1,10 @@
 import { createContext, useContext } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { Album, Folder, MediaItem, MediaListQuery } from '@luvia/contracts';
+import type { Album, Folder, MediaItem, MediaListQuery, Preferences } from '@luvia/contracts';
 import type { ViewerScope } from '@/stores/viewer';
 import { call, type CallOptions, type EndpointName } from '@/lib/api';
 import { noRetryOnMissing } from '@/pages/folders/favorite';
+import { sortFolders } from '@/pages/folders/sortFolders';
 import { parentPath } from '@/pages/folders/paths';
 import { directory, mediaQuery, PAGE_SIZE, pageItems, type Desk, type Place } from './model';
 
@@ -37,7 +38,7 @@ const albumCard = (album: Album): Card => ({
 export interface Step { name: string; destination: Place }
 
 const titles = { all: '所有媒体', saved: '暂存', favorites: '我的收藏', albums: '相册' };
-export function useLibraryData(desk: Desk, saved: MediaItem[]) {
+export function useLibraryData(desk: Desk, saved: MediaItem[], prefs?: Preferences) {
   const { place, cursors } = desk;
   const path = place.kind === 'folder' ? place.path : undefined;
   const roots = useLibraryQuery('folderTree', {});
@@ -53,7 +54,7 @@ export function useLibraryData(desk: Desk, saved: MediaItem[]) {
   const albums = useLibraryQuery('listAlbums', {});
   const album = place.kind === 'album' && albums.isSuccess ? albums.data.albums.find((a) => a.id === place.id) : undefined;
   const liked = useLibraryQuery('favoriteFolders', {}, place.kind === 'favorites');
-  const cards = current ? current.folders.map(directoryCard)
+  const cards = current ? sortFolders(current.folders, prefs?.folderSort ?? 'modified_desc').map(directoryCard)
     : place.kind === 'albums' && albums.isSuccess ? albums.data.albums.map(albumCard)
     : place.kind === 'favorites' && liked.isSuccess ? liked.data.folders.map(directoryCard) : [];
   if (desk.reverse) cards.reverse();
@@ -68,7 +69,7 @@ export function useLibraryData(desk: Desk, saved: MediaItem[]) {
   const up = steps.at(-2)?.destination ?? (path ? directory('') : undefined);
   const total = (current?.directMediaCount ?? 0) + cards.reduce((sum, card) => sum + card.count, 0);
   const page = cursors.length;
-  const query = mediaQuery(desk);
+  const query = mediaQuery(desk, prefs?.mediaSort);
   const canLoad = (path === undefined || !!current) && (place.kind !== 'album' || !!album);
   const media = useLibraryQuery('listMedia', { query: { ...query, cursor: cursors.at(-1) } }, canLoad && !!query);
   const target = useLibraryQuery('mediaDetail', { params: { id: desk.targetId ?? '' } }, !!current && !!desk.targetId && !page);
@@ -92,7 +93,7 @@ export function useLibraryData(desk: Desk, saved: MediaItem[]) {
     (place.kind === 'albums' || place.kind === 'album') && albums.isError ||
     place.kind === 'album' && albums.isSuccess && !album;
   return {
-    title, steps, up, cards, current, albums, roots, neighbor, total, size, items, scope, next, lost, loading, failed,
+    title, steps, up, cards, current, album, albums, roots, neighbor, total, size, items, scope, next, lost, loading, failed,
     mediaLoading: !!query && canLoad && media.isPending,
     mediaFailed: !!query && media.isError,
     likedFailed: place.kind === 'favorites' && liked.isError,

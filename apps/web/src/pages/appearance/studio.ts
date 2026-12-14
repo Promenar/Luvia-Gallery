@@ -50,7 +50,7 @@ export const ORDER_OPTIONS = [
 ] as const satisfies readonly { value: Preferences['slideshow']['order']; label: string }[];
 
 export const START_OPTIONS = [
-  { value: 'photos', label: '照片' }, { value: 'memories', label: '回忆' }, { value: 'folders', label: '文件夹' }, { value: 'albums', label: '相册' },
+  { value: 'photos', label: '照片' }, { value: 'memories', label: '动态选集' }, { value: 'folders', label: '文件夹' }, { value: 'albums', label: '相册' },
 ] as const satisfies readonly { value: Preferences['startPage']; label: string }[];
 
 /** 幻灯片间隔的常用档位（秒）。 */

@@ -4,10 +4,12 @@ import { ArrowUpRight, BookmarkMinus, FolderOpen, Search, X, Album } from 'lucid
 import type { MediaItem, SearchSuggest } from '@luvia/contracts';
 import { call, ApiError } from '@/lib/api';
 import { useIsAdmin } from '@/stores/session';
-import { ADMIN_NAV, EDITOR_NAV, PRIMARY_NAV } from '@/shell/nav';
+import { ADMIN_NAV, EDITOR_NAV, PRIMARY_NAV, AppearanceIcon } from '@/shell/nav';
 import { Button } from '@/components/kit/button';
 import { Input } from '@/components/kit/input';
 import { Dialog, DialogContent, DialogTitle } from '@/components/kit/dialog';
+import { useStudio } from '@/shell/overlays';
+import './field.css';
 import { Picture } from './library/Media';
 
 export type Panel = 'search' | 'saved' | 'help';
@@ -38,11 +40,12 @@ interface Props {
   close: () => void;
   saved: MediaItem[];
   locate: (m: MediaItem) => void;
-  stash: (m: MediaItem) => void;
+  stash?: (m: MediaItem) => void;
+  onDestination?: (to: string, albumId?: string) => boolean;
   reveal: (m: MediaItem) => void;
   folder: (path: string) => void;
 }
-export function Jump({ panel, close, saved, locate, stash, reveal, folder }: Props) {
+export function Jump({ panel, close, saved, locate, stash, reveal, folder, onDestination }: Props) {
   const navigate = useNavigate(),
     admin = useIsAdmin();
   const [last, setLast] = useState<Panel>('search');
@@ -79,11 +82,14 @@ export function Jump({ panel, close, saved, locate, stash, reveal, folder }: Pro
     };
   }, [value, panel]);
   const results = mode === 'saved' ? saved : result.media;
+  function searchPhotos() {
+    close();
+    void navigate({ to: '/photos', search: { q: value.slice(0, 200) } });
+  }
   function submit() {
     if (results[0]) locate(results[0]);
     else if (result.folders[0]) folder(result.folders[0].path);
-    else if (value && !value.startsWith('#') && !value.includes('/'))
-      void navigate({ to: '/photos', search: { q: value.slice(0, 200) } });
+    else if (value && !value.startsWith('#') && !value.includes('/')) searchPhotos();
   }
   return (
     <Dialog
@@ -120,7 +126,9 @@ export function Jump({ panel, close, saved, locate, stash, reveal, folder }: Pro
                 ['拖动画布', '平移，松开后聚焦'],
                 ['空格 / 换一片', '轻按随机，长按拉远后选图'],
                 ['方向键 / 回车', '移动焦点 / 查看原片'],
-                ['滚轮 / 双指', '围绕指针缩放'],
+                ['双指滑动', '横向、纵向或斜向平移'],
+                ['滚轮 / 双指捏合', '围绕指针缩放'],
+                ['左上角 Luvia', '打开选集封面'],
                 ['F / 右键', '暂存 / 更多操作'],
                 ['R / 0', '自动漫游 / 还原缩放'],
                 ['⌘ K / Ctrl K', '搜索与跳转'],
@@ -141,6 +149,7 @@ export function Jump({ panel, close, saved, locate, stash, reveal, folder }: Pro
                     key={to}
                     onClick={() => {
                       close();
+                      if (onDestination?.(to)) return;
                       if (to === '/folders') folder('');
                       else void navigate({ to });
                     }}
@@ -150,6 +159,18 @@ export function Jump({ panel, close, saved, locate, stash, reveal, folder }: Pro
                     <ArrowUpRight />
                   </Button>
                 ))}
+              {mode === 'search' && !value && (
+                <Button
+                  onClick={() => {
+                    close();
+                    useStudio.getState().setOpen(true);
+                  }}
+                >
+                  <AppearanceIcon />
+                  外观工坊
+                  <ArrowUpRight />
+                </Button>
+              )}
               {mode === 'search' && value && pending && <p>查找中…</p>}
               {mode === 'search' &&
                 value &&
@@ -181,7 +202,7 @@ export function Jump({ panel, close, saved, locate, stash, reveal, folder }: Pro
                     <FolderOpen />
                   </Button>
                   {mode === 'saved' && (
-                    <Button aria-label="移出暂存" onClick={() => stash(m)}>
+                    <Button aria-label="移出暂存" onClick={() => stash?.(m)}>
                       <BookmarkMinus />
                     </Button>
                   )}
@@ -189,13 +210,20 @@ export function Jump({ panel, close, saved, locate, stash, reveal, folder }: Pro
               ))}
               {mode === 'search' &&
                 result.albums.map((a) => (
-                  <Button key={a.id} onClick={() => void navigate({ to: '/albums/$albumId', params: { albumId: a.id } })}>
+                  <Button
+                    key={a.id}
+                    onClick={() => {
+                      close();
+                      if (!onDestination?.('/albums', a.id))
+                        void navigate({ to: '/albums/$albumId', params: { albumId: a.id } });
+                    }}
+                  >
                     <Album />
                     {a.name}
                   </Button>
                 ))}
               {mode === 'search' && value && !value.startsWith('#') && !value.includes('/') && (
-                <Button onClick={() => void navigate({ to: '/photos', search: { q: value.slice(0, 200) } })}>
+                <Button onClick={searchPhotos}>
                   <Search />
                   在全部照片中搜索
                 </Button>

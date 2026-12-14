@@ -8,13 +8,13 @@ import type { PreferencesPatch } from '@luvia/contracts';
 import { cn } from '@/lib/cn';
 import { q } from '@/lib/query';
 import { usePreferences, useUpdatePreferences } from '@/stores/session';
-import { ancestorsOf, HERO_OPTIONS, type HeroSource } from './heroSource';
+import { ancestorsOf, HERO_OPTIONS, type HeroSource } from './sources';
 
-/** 保存首页轮播偏好；失败时提示（乐观更新会自动撤回）。 */
+/** 保存首页选集偏好；失败时提示（乐观更新会自动撤回）。 */
 export function useSaveHome() {
   const m = useUpdatePreferences();
   return (home: NonNullable<PreferencesPatch['home']>) =>
-    m.mutate({ home }, { onError: (e) => toast.error(`轮播内容没有保存：${e.message}`) });
+    m.mutate({ home }, { onError: (e) => toast.error(`选集内容没有保存：${e.message}`) });
 }
 
 const countFmt = (n: number) => n.toLocaleString('zh-CN');
@@ -105,7 +105,7 @@ export function FolderPicker({ selected, onSelect, className }: { selected: stri
 }
 
 /**
- * 首页轮播内容选择：四个来源 + 指定文件夹时的文件夹列表。首页弹层与外观面板共用，写入 preferences.home。
+ * 首页选集内容选择：四个来源 + 指定文件夹时的文件夹列表。写入 preferences.home。
  * onDone：用鼠标或回车选中非文件夹来源后调用（弹层据此关闭）。
  */
 export function HeroSourcePicker({ onDone, onReroll, compact }: { onDone?: () => void; onReroll?: () => void; compact?: boolean }) {
@@ -128,7 +128,7 @@ export function HeroSourcePicker({ onDone, onReroll, compact }: { onDone?: () =>
 
   return (
     <div>
-      <RadioGroup value={value} onValueChange={(v) => choose(v as HeroSource)} aria-label="首页轮播内容" className="grid gap-0.5">
+      <RadioGroup value={value} onValueChange={(v) => choose(v as HeroSource)} aria-label="首页选集内容" className="grid gap-0.5">
         {HERO_OPTIONS.map((o) => (
           <Radio.Root
             key={o.value}

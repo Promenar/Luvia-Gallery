@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
-import { Link } from '@tanstack/react-router';
+import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { useLibraryQuery } from './library/data';
 import {
   ArrowLeft,
@@ -25,6 +24,7 @@ import type { MediaItem } from '@luvia/contracts';
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/kit/button';
 import { FieldEngine, initialQuery, type FieldStatus } from './engine';
+import { gestureEvents } from './gestures';
 import type { MediaGroup, WindowQuery } from './windows';
 import './field.css';
 
@@ -32,6 +32,9 @@ interface Props {
   paused: boolean;
   saved: MediaItem[];
   target?: MediaItem;
+  targetGroup?: MediaGroup;
+  onHome: () => void;
+  inputRef: RefObject<((event: Event) => void) | null>;
   view: (g: MediaGroup, i: number) => void;
   stash: (m: MediaItem) => void;
   more: (m: MediaItem) => void;
@@ -69,7 +72,7 @@ export function Field(props: Props) {
   });
   const roots = useLibraryQuery('folderTree', {}, !props.paused);
   const total = roots.data?.nodes.reduce((sum, node) => sum + node.mediaCount, 0);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const field = new FieldEngine(canvas.current!, light.current!, strip.current!, label.current!, tip.current!, {
       view: (g, i) => latest.current.view(g, i),
       more: (m) => latest.current.more(m),
@@ -79,34 +82,40 @@ export function Field(props: Props) {
     engine.current = field;
     const t = setTimeout(() => setHint(false), 4800);
     const blur = () => field.cancel();
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const rect = canvas.current!.getBoundingClientRect();
-      field.zoom(Math.exp(Math.max(-0.28, Math.min(0.28, -e.deltaY * (e.ctrlKey ? 0.012 : 0.0019)))), {
-        x: e.clientX - rect.left,
-        y: e.clientY - rect.top,
-      });
-    };
     const el = canvas.current!;
-    el.addEventListener('wheel', wheel, { passive: false });
+    for (const type of gestureEvents) el.addEventListener(type, field.input, { passive: false });
+    window.addEventListener('pointerdown', field.interrupt, true);
+    window.addEventListener('keydown', field.interrupt, true);
     window.addEventListener('blur', blur);
+    window.addEventListener('pagehide', blur);
     return () => {
       field.close();
       engine.current = null;
       clearTimeout(t);
-      el.removeEventListener('wheel', wheel);
+      for (const type of gestureEvents) el.removeEventListener(type, field.input);
+      window.removeEventListener('pointerdown', field.interrupt, true);
+      window.removeEventListener('keydown', field.interrupt, true);
       window.removeEventListener('blur', blur);
+      window.removeEventListener('pagehide', blur);
     };
   }, []);
-  useEffect(() => {
+  // 封面在同一原生事件内切换前景并转交输入，定位和暂停状态须在提交时生效。
+  const { inputRef } = props;
+  useLayoutEffect(() => {
+    inputRef.current = engine.current!.input;
+    return () => {
+      inputRef.current = null;
+    };
+  }, [inputRef]);
+  useLayoutEffect(() => {
     if (!props.target) return;
-    engine.current?.jump({}, props.target);
+    engine.current?.locate(props.target, props.targetGroup);
     const timer = setTimeout(() => {
       if (!latest.current.paused) canvas.current?.focus({ preventScroll: true });
     }, 250);
     return () => clearTimeout(timer);
-  }, [props.target]);
-  useEffect(() => {
+  }, [props.target, props.targetGroup]);
+  useLayoutEffect(() => {
     const field = engine.current!;
     const sync = () => field.pause(props.paused || document.hidden);
     sync();
@@ -215,10 +224,10 @@ export function Field(props: Props) {
       </div>
       <header>
         <section>
-          <Link to="/" aria-label="Luvia · 返回回忆" className="df-brand">
+          <Button aria-label="选集封面" className="df-brand" variant="ghost" onClick={props.onHome}>
             <BrandMark size={33} />
             Luvia
-          </Link>
+          </Button>
           <Button aria-label="文件夹" onClick={props.library}>
             <FolderOpen />
             <span>文件夹</span>

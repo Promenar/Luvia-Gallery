@@ -6,10 +6,11 @@ import { Check, X } from 'lucide-react';
 import { toast } from 'sonner';
 import type { Preferences, PreferencesPatch } from '@luvia/contracts';
 import { cn } from '@/lib/cn';
-import { useStudio } from '@/shell/AppShell';
+import { useStudio } from '@/shell/overlays';
 import { usePreferences, useUpdatePreferences } from '@/stores/session';
 import { BASES } from '@/theme/engine';
-import { HeroSourcePicker } from '@/pages/memories/HeroSourcePicker';
+import { SortMenu, FolderSortMenu } from '@/components/media/SortMenu';
+import { HeroSourcePicker } from './HeroSourcePicker';
 import { Field, Group, Seg, SwitchRow } from './controls';
 import {
   ACCENT_KEYS, accentKeyOf, accentName, accentSwatch, BACKDROP_OPTIONS, baseSwatch, clampInterval, DEFAULT_CUSTOM, DENSITY_LABELS,
@@ -282,7 +283,7 @@ export function AppearanceStudio() {
               )}
             </Field>
             <SwitchRow label="悬停时预览视频" checked={prefs.hoverPreview} onChange={(hoverPreview) => save({ hoverPreview })} />
-            <Field label="减少动态效果" hint="开启后关闭过渡动画、缓慢推近和首页自动轮播。">
+            <Field label="减少动态效果" hint="开启后减少过渡和缓慢推近，首页默认暂停背景和自动换组。">
               {(id) => <Seg labelledBy={id} value={prefs.reduceMotion} options={REDUCE_OPTIONS} onChange={(reduceMotion) => save({ reduceMotion })} />}
             </Field>
           </Group>
@@ -295,11 +296,12 @@ export function AppearanceStudio() {
           </Group>
 
           <Group title="首页">
-            <Field label="轮播内容">{() => <div className="-mx-1"><HeroSourcePicker compact /></div>}</Field>
+            <Field label="选集来源">{() => <div className="-mx-1"><HeroSourcePicker compact /></div>}</Field>
             <Field label="登录后先打开">{(id) => <Seg labelledBy={id} value={prefs.startPage} options={START_OPTIONS} onChange={(startPage) => save({ startPage })} />}</Field>
           </Group>
 
           <Group title="文件夹">
+            <div className="flex flex-wrap items-center gap-2"><FolderSortMenu/><SortMenu scopeLabel="媒体"/></div>
             <SwitchRow
               label="默认包含子文件夹里的内容"
               hint="打开文件夹时，照片网格同时显示各级子文件夹里的照片和视频。"

@@ -78,7 +78,8 @@ export function Inspector({ title, commands, item, close, visible }: {
   );
 }
 
-export function SelectionBar({ actions, selected, selectPage, cancel }: {
+export function SelectionBar({ actions, selected, selectPage, cancel, extra }: {
+  extra?: React.ReactNode;
   actions: LibraryActions; selected: MediaItem[]; selectPage: () => void; cancel: () => void;
 }) {
   const allLiked = selected.length > 0 && selected.every((m) => m.favorite);
@@ -89,6 +90,7 @@ export function SelectionBar({ actions, selected, selectPage, cancel }: {
       <Action icon={Heart} label={allLiked ? '批量取消收藏' : '批量收藏'} caption={allLiked ? '取消收藏' : '收藏'}
         aria-pressed={allLiked} onClick={() => actions.toggleLike(selected)} disabled={actions.busy} />
       <Action icon={Album} label="批量加入相册" caption="相册" onClick={() => actions.addAlbum(selected)} disabled={actions.busy} />
+      {extra}
       <Action icon={FileArchive} label="打包下载" caption="下载" onClick={() => actions.archive(selected)} disabled={actions.busy} />
       {actions.canBatch && <Action icon={Brush} label="批量修复" caption="修复" onClick={() => void actions.prepareBatch(selected)} disabled={actions.busy} />}
       <Action icon={X} label="取消选择" onClick={cancel} />

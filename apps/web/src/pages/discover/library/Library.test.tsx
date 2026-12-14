@@ -28,7 +28,7 @@ const page = (props: LibraryProps) => (
 );
 const props = (): LibraryProps => ({
   saved: [],
-  returnLabel: '返回画布',
+  returnLabel: '返回畅游',
   onSearch: vi.fn(),
   onClose: vi.fn(),
   onView: vi.fn(),
@@ -53,6 +53,8 @@ beforeEach(() => {
         return opts.query.path
           ? { path: root.path, breadcrumbs: [root], folders: [], directMediaCount: 100 }
           : { path: '', breadcrumbs: [], folders: session.allowedPaths ? [] : [root], directMediaCount: 0 };
+      case 'favoriteFolders':
+        return {folders:[]};
       case 'listAlbums':
         return { albums: [] };
       case 'listMedia':
@@ -192,4 +194,16 @@ it('没有直读媒体时不会擅自播放子文件夹', async () => {
   click('漫游当前范围');
   expect(api.mock.calls.some(([name, opts]) => name === 'listMedia' && opts.query.recursive)).toBe(false);
   expect(p.onRoam).not.toHaveBeenCalled();
+});
+
+it('封面直达收藏和相册时加载对应范围，返回交还上层，不枚举根目录', async () => {
+  const p={ ...props(),returnLabel:'返回封面' };
+  const {rerender}=render(page({...p,initialPlace:{kind:'favorites'}}));
+  await screen.findByRole('heading',{name:'我的收藏'});
+  await waitFor(()=>expect(api.mock.calls.some(([n,o])=>n==='listMedia'&&o.query.scope==='favorites')).toBe(true));
+  rerender(page({...p,initialPlace:{kind:'albums'}}));
+  await screen.findByLabelText('新建相册');
+  expect(api.mock.calls.some(([n])=>n==='folders')).toBe(false);
+  click('返回封面');
+  expect(p.onClose).toHaveBeenCalledOnce();
 });

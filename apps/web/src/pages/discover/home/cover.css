@@ -1,0 +1,315 @@
+/* 09B 封面是画布和资料库之间的独立层。隐藏时立即释放输入，保留退出过渡。 */
+.lv-cover {
+  --g: clamp(32px, 4.3vw, 98px);
+  --accent: #f1e8d9;
+  --font: 'Geist Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --enter: cubic-bezier(.18, .74, .23, 1);
+  position: fixed;
+  inset: 0;
+  z-index: 6;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  padding: 0 var(--g);
+  overflow: clip;
+  background: #081422;
+  color: #fffaf3;
+  color-scheme: dark;
+  font: 14px/1.4 var(--font);
+  outline: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition: opacity .36s ease, visibility 0s linear .36s;
+
+  &[data-open='true'] {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity .4s ease, visibility 0s;
+  }
+  &:not([inert]) {pointer-events: auto}
+  #backdrop, .backLayer, .scene-shade, .veil {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  #backdrop {z-index: -2}
+  .backLayer {isolation: isolate; background: #0a1320}
+  .backLayer + .backLayer {animation: lv-cover-fade .9s var(--enter) backwards}
+  .backLayer video {
+    position: absolute;
+    width: 124%;
+    max-width: none;
+    height: 100%;
+    right: 0;
+    top: 0;
+    object-fit: cover;
+    object-position: 50% 36%;
+  }
+  .scene-shade {background: #050c15}
+  .backLayer[data-index='3'] .scene-shade {
+    background: linear-gradient(#0e091b3b, #0c081b0d 26%, #160c2459 48%, #1d0f2040 73%, #100a2600);
+  }
+  .veil {
+    z-index: -1;
+    background:
+      linear-gradient(180deg, #03071380, transparent 24%, #07122221 38%, #0714233a 58%, #060e19b0 81%, #060c16f9),
+      linear-gradient(90deg, #0b172c29 0, transparent 38%, #060c1c49);
+  }
+
+  #homeTop, #cut, .signature, .hrow, .controls, #feature, #choices, #triptych, #contact, .edition {
+    display: flex;
+    align-items: center;
+  }
+  #homeTop, #cut {justify-content: space-between; gap: 16px}
+  #homeTop {height: clamp(72px, 11vh, 120px); padding-top: env(safe-area-inset-top)}
+  .signature {gap: 10px; font: normal 35px/1.14 Baskerville, 'Times New Roman', serif; letter-spacing: -1.6px}
+  .signature svg {color: inherit; width: 33px; height: 33px}
+  .signature svg rect {fill: none; stroke-opacity: .38}
+  .hrow {gap: 8px; min-width: 0}
+  button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0;
+    min-width: 42px;
+    height: 42px;
+    min-height: 40px;
+    background: #141f2d38;
+    border: 1px solid #f5f8ff3b;
+    border-radius: 10px;
+    color: #f6f7fa;
+    font: 450 13px/1.15 var(--font);
+    box-shadow: none;
+    transform: none;
+    translate: none;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform .38s var(--ease), scale .24s var(--ease), border-color .25s, background-color .25s, opacity .28s;
+  }
+  button:focus-visible {outline: 2px solid var(--accent); outline-offset: 2px}
+  button:disabled {opacity: .32; cursor: default}
+  button:not(:disabled):active {scale: .93}
+  button:not(:disabled):hover {background-color: #ffffff21; border-color: #fff8}
+  #homeTop button:has(span) {padding: 0 14px}
+  button svg {width: 17px; height: 17px; stroke-width: 1.55}
+  #feature {justify-content: space-between; padding: 0 2.7vw 0 5.5vw}
+  #introText {min-width: 0; max-width: 100%; margin-top: 10vh; position: relative; z-index: 2; text-shadow: 0 2px 15px #030716a6}
+  .edition {gap: 17px; color: #f2f3f6; font: 450 13px/1 var(--font); letter-spacing: .25em; white-space: nowrap}
+  .edition b {height: 1px; width: clamp(34px, 4.8vw, 96px); background: #f4f6fa85}
+  #vol {font: 400 12px/1 'Geist Mono Variable', monospace; letter-spacing: .11em; white-space: pre}
+  #vol span {opacity: .7}
+  #song {
+    margin: clamp(20px, 3.4vh, 46px) 0 clamp(28px, 5vh, 66px);
+    font: 400 min(5.85vw, 10vh, 118px)/1.15 'Songti SC', STSong, 'Noto Serif CJK SC', serif;
+    letter-spacing: .13em;
+    white-space: nowrap;
+  }
+  #song[data-long='true'] {overflow: hidden; text-overflow: ellipsis}
+  #song[data-long='true'] span {font-size: .8em; letter-spacing: .11em}
+  #choices {gap: 12px}
+  #choices button {height: 49px; gap: 11px; font-size: 14px; padding: 0 22px; letter-spacing: .06em}
+  #choices #diveIn {background: #f3f1ea; color: #0e1522; border-color: #fff8; gap: 18px}
+  #choices #diveIn:hover {background: #fff; transform: translateY(-2px)}
+  #choices #playSet {background-color: #0a152b59}
+  #choices #playSet:hover {background-color: #1221399e}
+  #playSet svg {fill: currentColor; scale: .83}
+
+  #triptych {
+    gap: clamp(7px, 1vw, 22px);
+    width: min(49vw, 81vh, 1150px);
+    height: min(38vw, 59vh, 835px);
+    flex-shrink: 0;
+    justify-content: center;
+  }
+  #triptych button {
+    --offset: 0px;
+    --stagger: 0ms;
+    --delay: 0ms;
+    position: relative;
+    overflow: hidden;
+    border-radius: 2px;
+    border: 0;
+    flex-shrink: 1;
+    height: 100%;
+    width: 54%;
+    box-shadow: 0 12px 46px #01050c55;
+    background: #112237;
+    isolation: isolate;
+  }
+  #triptych button::after {content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px #ffffff3b; pointer-events: none}
+  #triptych button:not([data-position='0']) {width: 23%; height: 65%; --stagger: 120ms; --delay: 75ms}
+  #triptych [data-position='1'] {margin-top: 8%; --offset: -26px}
+  #triptych [data-position='2'] {margin-top: -8%; --offset: 26px}
+  .picture {display: block; width: 100%; height: 100%; object-fit: cover; background-size: cover; background-position: center}
+  .picture.missing {display: grid; place-items: center; color: #e1e9f1aa; background: #112237}
+  #triptych .picture.missing svg {width: 35%; height: auto; max-width: 57px}
+  .cover-print {position: absolute; inset: 0; pointer-events: none}
+  #triptych .picture {transform: scale(1.005); transition: transform 1s var(--ease)}
+  #triptych button:hover .picture {transform: scale(1.065)}
+  #triptych button:hover {transform: translateY(-4px)}
+  #introText {animation: lv-cover-title .83s var(--enter) backwards}
+  #triptych button {animation: lv-cover-frame .86s var(--enter) var(--stagger) backwards}
+  .cover-print {animation: lv-cover-print .54s var(--enter) var(--delay) backwards}
+  .cover-print[data-initial='true'] {animation-duration: .97s}
+  .cover-print[data-leaving='true'] {animation: lv-cover-out .32s var(--enter) both}
+
+  #cut {
+    position: relative;
+    height: clamp(104px, 16vh, 177px);
+    border-top: 1px solid #ffffff29;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .controls {gap: 8px; min-width: 92px}
+  .controls:last-child {justify-content: flex-end}
+  .controls button {border-radius: 50%}
+  #contact {width: min(62vw, 880px); gap: clamp(5px, .8vw, 14px); justify-content: center}
+  #contact button {
+    --inset: 3px;
+    padding: var(--inset);
+    flex: 1;
+    position: relative;
+    border-radius: 5px;
+    min-width: 0;
+    max-width: 130px;
+    height: auto;
+    aspect-ratio: 1.55;
+    border-color: transparent;
+    opacity: .68;
+    background: none;
+  }
+  #contact button:hover {opacity: 1; transform: translateY(-3px)}
+  #contact button[aria-pressed='true'] {opacity: 1; border-color: #eee}
+  #contact .picture {
+    position: absolute;
+    inset: var(--inset);
+    width: calc(100% - 2 * var(--inset));
+    height: calc(100% - 2 * var(--inset));
+    border-radius: 2px;
+  }
+  @media (pointer: coarse), (max-width: 680px) {
+    button {min-height: 44px}
+  }
+  @media (max-width: 1024px) {
+    #feature {padding: 0 0 0 2vw}
+    #triptych {width: min(52vw, 81vh); height: min(42vw, 59vh)}
+    #song {font-size: min(6.55vw, 11vh)}
+    #choices button {padding: 0 16px; height: 46px}
+    #choices {gap: 9px}
+    #contact {width: calc(100% - 214px)}
+  }
+  @media (max-width: 680px) {
+    & {--g: 5vw}
+    #homeTop {height: calc(72px + env(safe-area-inset-top))}
+    .signature {font-size: 29px; gap: 6px}
+    .signature svg {width: 27px; height: 27px}
+    .hrow {gap: 5px}
+    #homeTop button:has(span) {padding: 0}
+    #homeTop button span {display: none}
+    #homeTop button {height: 44px; min-width: 44px}
+  }
+  @media (max-width: 355px) {
+    .signature svg {display: none}
+  }
+  @media (max-aspect-ratio: 1/1) and (min-height: 530px), (max-width: 680px) and (min-height: 530px), (max-width: 479px) {
+    .backLayer video {width: 100%; object-position: 48% 50%}
+    #feature {flex-direction: column-reverse; justify-content: center; padding: 0; gap: clamp(18px, 4.4vh, 56px)}
+    #triptych {width: min(90vw, 62vh); height: min(77vw, 42vh); gap: 2vw; flex-shrink: 1}
+    #triptych [data-position] {margin-top: 0}
+    #introText {margin: 0; text-align: center; flex-shrink: 0}
+    .edition, #choices {justify-content: center}
+    .edition {font-size: 12px; gap: 12px}
+    #vol {font-size: 11px}
+    #song {margin: 2vh 0 3vh; font-size: min(12.2vw, 6.15vh); text-indent: .13em}
+    #song[data-long='true'] span {font-size: 1em; letter-spacing: .13em}
+    #choices button {height: 46px; padding: 0 18px}
+  }
+  @media (max-aspect-ratio: 1/1) and (min-height: 530px), (max-width: 680px) and (min-height: 530px), (max-width: 619px) {
+    #cut {height: calc(clamp(80px, 11vh, 124px) + env(safe-area-inset-bottom)); gap: 8px}
+    .controls {min-width: 44px}
+    .controls:first-child {display: contents}
+    #afterSet {order: 3}
+    #homeTop {padding-right: 50px; gap: 6px}
+    #waterPlay {
+      position: fixed;
+      right: var(--g);
+      top: calc((clamp(72px, 11vh, 120px) + env(safe-area-inset-top) - 44px) / 2);
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+    }
+    .controls:last-child {min-width: 0; width: 0; margin-left: -8px}
+    #contact {
+      --strip-window: 1;
+      min-width: 0;
+      width: calc(100% - 104px);
+      gap: 3px;
+      overflow: clip;
+      justify-content: flex-start;
+      padding: 4px 0;
+    }
+    #contact button, #contact button:hover {
+      --inset: 2px;
+      flex: 0 0 calc((100% - (var(--visible, 5) - 1) * 3px) / var(--visible, 5));
+      transform: translateX(calc(-1 * var(--from, 0) * (100% + 3px)));
+      height: clamp(44px, 7vh, 64px);
+      min-height: 44px;
+      max-width: none;
+    }
+    #contact button:focus-visible {outline-offset: -2px}
+    .controls button {min-width: 44px; height: 44px}
+  }
+  @media (max-height: 620px) and (min-width: 681px) {
+    #homeTop {height: 62px}
+    #cut {height: 82px}
+    #contact {max-width: 630px}
+    #contact button {max-width: 100px}
+    #introText {margin-top: 7vh}
+    #choices button {height: 42px}
+  }
+  @media (max-height: 529px) {
+    #homeTop {height: 56px}
+    #cut {height: 62px}
+    #feature {padding: 0}
+    #introText {margin: 0}
+    #song {margin: 11px 0 16px; font-size: min(6.5vw, 10.5vh)}
+    #choices button {height: 40px; font-size: 13px; padding: 0 11px; gap: 6px}
+    #choices #diveIn {gap: 6px}
+    #triptych {height: min(52vh, 39vw); max-width: calc(100% - 189px)}
+    #contact {width: min(51vw, 480px); min-width: 0}
+    #contact button {height: 40px}
+  }
+  @media (max-width: 680px) and (min-height: 530px) {
+    #waterPlay {top: calc(env(safe-area-inset-top) + 14px)}
+    #homeTop {padding-right: 49px}
+  }
+  @media (max-width: 619px) and (max-height: 529px) {
+    #waterPlay {top: 6px}
+    #contact {width: calc(100% - 104px)}
+  }
+  @media (max-width: 479px) and (max-height: 529px) {
+    #triptych {max-width: 100%; min-height: 0}
+    #feature {gap: 2vh}
+  }
+  @media (max-width: 381px) {
+    .signature svg {display: none}
+  }
+  @media (max-width: 345px) {
+    .signature {font-size: 0; gap: 0}
+    .signature svg {display: block}
+  }
+  .backLayer:not([data-index='0'], [data-index='6']) video {width: 100%; object-position: 38% 45%}
+  &[data-reduced='true'], &[data-reduced='true'] * {transition: none !important; animation: none !important}
+}
+
+@keyframes lv-cover-fade {from {opacity: 0}}
+@keyframes lv-cover-out {from {opacity: 1} to {opacity: 0}}
+@keyframes lv-cover-title {from {opacity: 0; transform: translateY(14px)}}
+@keyframes lv-cover-frame {from {opacity: 0; transform: translate(calc(-1 * var(--offset)), 16px) scale(.965)}}
+@keyframes lv-cover-print {from {opacity: 0; transform: translate(var(--offset), 12px) scale(1.09)}}
