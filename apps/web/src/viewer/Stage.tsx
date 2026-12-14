@@ -51,7 +51,7 @@ interface Shown { item: MediaItem; rect: Rect; src: string | undefined; rotation
 /**
  * 舞台：当前媒体（图片或视频）与缩放层、换图交叉淡化、指针手势（拖动、双指捏合、滑动翻页、双击/双击触摸切换缩放）、滚轮缩放与右键菜单入口。
  */
-export function Stage({ item, ctx, frameRef, first, rotation, errorHint, resultUrl, showOriginal, overlay, kenBurns, onStep, onDismiss, onMenu, onVideoEnded }: {
+export function Stage({ item, ctx, frameRef, first, rotation, errorHint, resultUrl, showOriginal, split, overlay, kenBurns, onStep, onDismiss, onMenu, onVideoEnded }: {
   item: MediaItem;
   ctx: ZoomCtx;
   frameRef: React.RefObject<HTMLDivElement | null>;
@@ -65,6 +65,7 @@ export function Stage({ item, ctx, frameRef, first, rotation, errorHint, resultU
   resultUrl?: string | null;
   /** 按住对比时显示原图。 */
   showOriginal?: boolean;
+  split?: { value: number; change: (v: number) => void };
   /** 蒙版画布等编辑层，渲染在旋转容器内部。 */
   overlay?: React.ReactNode;
   kenBurns: { on: boolean; sec: number };
@@ -384,6 +385,26 @@ export function Stage({ item, ctx, frameRef, first, rotation, errorHint, resultU
                   />
                 )}
                 {overlay}
+              </div>
+            )}
+            {split && !showOriginal && resultUrl && (
+              <div className="lv-compare" onPointerDown={e => e.stopPropagation()} onDoubleClick={e => e.stopPropagation()}>
+                <div className="lv-before" style={{ clipPath: 'inset(0 ' + (100 - split.value) + '% 0 0)' }}>
+                  <div className="lv-rot" style={{ width: innerW, height: innerH, transform: 'rotate(' + rotation + 'deg)' }}>
+                    <img src={displayUrl} alt="修复前" draggable={false}
+                      onError={e => { if (lUrl && e.currentTarget.getAttribute('src') !== lUrl) e.currentTarget.src = lUrl; }} />
+                  </div>
+                </div>
+                <div className="lv-split" style={{ left: split.value + '%' }}>
+                  <input type="range" aria-label="拖动对比分界" min={0} max={100} value={split.value}
+                    onChange={e => split.change(e.target.valueAsNumber)}
+                    onPointerDown={e => { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
+                    onPointerMove={e => {
+                      if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                      const bounds = e.currentTarget.parentElement!.parentElement!.getBoundingClientRect();
+                      split.change(Math.round(Math.min(100, Math.max(0, 100 * (e.clientX - bounds.left) / bounds.width))));
+                    }} />
+                </div>
               </div>
             )}
           </div>

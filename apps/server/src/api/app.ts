@@ -443,9 +443,15 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
       db.prepare('DELETE FROM users WHERE id=?').run(id);
     }).immediate();
   });
-  function mediaContext(req: FastifyRequest) {
-    const u = userOut(requireUser(req).user);
+  function mediaContextFor(identity: Identity) {
+    const u = userOut(identity.user);
     return { id: u.id, allowedPaths: u.allowedPaths };
+  }
+  function mediaContext(req: FastifyRequest) { return mediaContextFor(requireUser(req)); }
+  function refreshMediaContext(req: FastifyRequest, principal: string) {
+    const current = authenticateRequest(req) ?? fail(401, 'UNAUTHORIZED', '会话已失效');
+    if (identityPrincipal(current) !== principal || current.scope === 'wallpaper') fail(403, 'FORBIDDEN', '令牌权限不足');
+    return mediaContextFor(current);
   }
   function wallpaperFilter(identity: Identity): ReturnType<typeof RandomQuery.parse> | null | undefined {
     if (identity.scope !== 'wallpaper') return undefined;
@@ -602,6 +608,27 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
     const filter = wallpaperFilter(requireUser(req));
     return filter === null ? { items: [] } : media.random(query, mediaContext(req), filter);
   });
+  register('discoverMedia', async (req, reply) => {
+    const query = endpoints.discoverMedia.query.parse(req.query);
+    const context = mediaContext(req);
+    const principal = identityPrincipal(requireUser(req));
+    const controller = new AbortController();
+    const disconnect = () => { if (!reply.raw.writableFinished) controller.abort(); };
+    reply.raw.once('close', disconnect);
+    try {
+      if (req.raw.aborted || reply.raw.destroyed) controller.abort();
+      return await media.discover(query, context, controller.signal, () => refreshMediaContext(req, principal));
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+      reply.hijack();
+    } finally {
+      reply.raw.off('close', disconnect);
+    }
+  });
+  register('resolveMedia', async (req) => {
+    const { path } = endpoints.resolveMedia.query.parse(req.query);
+    return media.resolve(path, mediaContext(req)) ?? fail(404, 'NOT_FOUND', '媒体不存在或不可访问');
+  });
   register('mediaDimensions', async (req, _reply, body) => {
     const context = mediaContext(req);
     const items: { id: string; width: number; height: number }[] = []; const missing: string[] = [];
@@ -619,16 +646,20 @@ export async function createApp(options: Options): Promise<FastifyInstance> {
     return { items };
   });
   register('mediaDetail', async (req) => {
-    const context = mediaContext(req); const { id } = req.params as { id: string };
-    let item = media.one(id, context) ?? fail(404, 'NOT_FOUND', '媒体不存在或不可访问');
+    const identity = requireUser(req);
+    let context = mediaContextFor(identity);
+    const { id } = req.params as { id: string };
+    const visible = () => media.detail(id, context) ?? fail(404, 'NOT_FOUND', '媒体不存在或不可访问');
+    let detail = visible();
     // 后台还没轮到的文件在查看器打开时立即读取，拍摄信息与视频能否直接播放不必等后台作业。
-    if (db.prepare("SELECT 1 FROM files WHERE id=? AND metadata_status='pending'").get(id)) {
-      try { if (await extractMetadataNow(db, id)) item = media.one(id, context) ?? item; }
+    if (detail.row.metadata_status === 'pending') {
+      const principal = identityPrincipal(identity);
+      try { await extractMetadataNow(db, id); }
       catch { /* 读取失败时按已有数据返回，后台作业稍后重试 */ }
+      context = refreshMediaContext(req, principal);
+      detail = visible();
     }
-    const row = db.prepare(`SELECT f.*,l.name AS library_name FROM files f JOIN libraries l ON l.id=f.library_id
-      WHERE f.id=? AND l.enabled=1 AND f.missing_at_ms IS NULL`).get(id) as Record<string, any> | undefined;
-    if (!row) return fail(404, 'NOT_FOUND', '媒体不存在或不可访问');
+    const { item, row } = detail;
     const exif = { make: row.make, model: row.model, lens: row.lens, fNumber: row.f_number, exposureTime: row.exposure_time,
       iso: row.iso, focalLength: row.focal_length, focalLength35: row.focal_length35, software: row.software };
     const video = { codec: row.codec, audioCodec: row.audio_codec, container: row.container, fps: row.fps, bitrate: row.bitrate };

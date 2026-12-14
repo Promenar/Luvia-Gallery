@@ -20,6 +20,14 @@ export interface ViewerScope {
 }
 
 export interface OpenViewerOptions {
+  /** 来自畅游的查看会话。仅在本次查看期间持有来源回调。 */
+  discover?: {
+    edit?: boolean;
+    reveal: (item: MediaItem) => void;
+    stash: (item: MediaItem) => void;
+    saved: (item: MediaItem) => boolean;
+    locate: (item: MediaItem) => void;
+  };
   /** 打开后立即开始幻灯片。 */
   play?: boolean;
   shuffle?: boolean;
@@ -34,7 +42,7 @@ interface ViewerState {
   options: OpenViewerOptions;
   openViewer: (scope: ViewerScope, index: number, options?: OpenViewerOptions) => void;
   setIndex: (i: number) => void;
-  appendItems: (items: MediaItem[], nextCursor: string | null) => void;
+  appendItems: (items: MediaItem[], nextCursor: string | null, session: OpenViewerOptions) => void;
   updateItem: (id: string, patch: Partial<MediaItem>) => void;
   removeItem: (id: string) => void;
   close: () => void;
@@ -45,10 +53,10 @@ export const useViewer = create<ViewerState>((set) => ({
   scope: null,
   index: 0,
   options: {},
-  openViewer: (scope, index, options = {}) => set({ open: true, scope, index, options }),
+  openViewer: (scope, index, options = {}) => set({ open: true, scope, index, options: { ...options } }),
   setIndex: (index) => set({ index }),
-  appendItems: (items, nextCursor) =>
-    set((s) => (s.scope ? { scope: { ...s.scope, items: [...s.scope.items, ...items], nextCursor } } : s)),
+  appendItems: (items, nextCursor, session) =>
+    set((s) => (s.open && s.options === session && s.scope ? { scope: { ...s.scope, items: [...s.scope.items, ...items], nextCursor } } : s)),
   updateItem: (id, patch) =>
     set((s) => (s.scope ? { scope: { ...s.scope, items: s.scope.items.map((m) => (m.id === id ? { ...m, ...patch } : m)) } } : s)),
   removeItem: (id) =>

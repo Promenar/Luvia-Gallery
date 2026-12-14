@@ -189,6 +189,31 @@ export const RandomQuery = MediaFilter.extend({
 export const MediaItems = z.object({ items: z.array(MediaItem) });
 export type MediaItems = z.infer<typeof MediaItems>;
 
+const discoverNumber = z.union([
+  z.number(),
+  z.string().trim().regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i),
+]).transform(Number);
+
+/** GET /api/v2/media/discover：使用种子和归一化位置重放探索窗口。 */
+export const DiscoverQuery = z.object({
+  type: z.enum(['all', ...MediaType.options]),
+  seed: discoverNumber.pipe(z.number().int().min(0).max(0x7fffffff)),
+  position: discoverNumber.pipe(z.number().min(0).max(1)),
+  /** 本窗口的最大组数。 */
+  limit: discoverNumber.pipe(z.number().int().min(1).max(96)),
+  pack: queryBool,
+});
+export type DiscoverQuery = z.output<typeof DiscoverQuery>;
+
+export const DiscoverWindow = z.object({
+  groups: z.array(z.object({ items: z.array(MediaItem).min(1).max(3) })).max(96),
+  position: z.number().min(0).max(1),
+});
+export type DiscoverWindow = z.infer<typeof DiscoverWindow>;
+
+/** GET /api/v2/media/resolve：按包含文件名的完整虚拟路径定位当前媒体。 */
+export const ResolveMediaQuery = z.object({ path: z.string().min(1).max(4096) });
+
 /** PUT /api/v2/media/favorite */
 export const SetFavoriteBody = z.object({ ids: z.array(z.string()).min(1).max(5000), favorite: z.boolean() });
 export const UpdatedCount = z.object({ updated: z.number().int() });

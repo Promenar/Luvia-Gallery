@@ -70,3 +70,54 @@
   .lv-ed-brush input { width: 80px; }
   .lv-ed-primary { margin-left: 0; }
 }
+
+/* 畅游与资料库共用原有修复会话，工具面板占用独立区域。 */
+.lv-audio { position:absolute; inset:0; z-index:2; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:28px; background:radial-gradient(ellipse at center,#55517377,transparent 68%); }
+.lv-audio strong { max-width:80vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lv-audio audio { width:min(420px,75vw); }
+.lv-viewer.is-discover .lv-vb { border:1px solid #ffffff1c; background-color:#ffffff08; border-radius:10px; }
+.lv-viewer.is-discover .lv-vb:is(:hover,.on) { color:#101215; background:#f7f6f1; }
+.lv-viewer.is-discover.is-edit .lv-base { background:radial-gradient(ellipse at 44% 40%,#252c37,#0b0d11 70%); }
+.lv-viewer.is-discover.is-edit .lv-bd { opacity:0; }
+.lv-viewer.is-discover.is-edit .lv-vt { height:66px; padding:0 24px; background:#121519; border-bottom:1px solid #ffffff1a; }
+.lv-viewer.is-discover .lv-editor {
+  left:auto; right:0; top:66px; bottom:0; width:326px; overflow:auto; transform:none;
+  border-radius:0; border:0; border-left:1px solid #ffffff1c; padding:30px 22px;
+  box-shadow:none; background:#14171c; --accent:#f5f4ee; --accent-fg:#161819;
+}
+.lv-viewer.is-discover .lv-editor h2 { margin:0 0 22px; font-weight:500; font-size:23px; }
+.lv-viewer.is-discover .lv-ed-row { gap:9px 5px; padding:0; }
+.lv-viewer.is-discover .lv-editor .lv-vsep { display:none; }
+.lv-viewer.is-discover .lv-ed-models { width:100%; border-radius:10px; padding:4px; }
+.lv-viewer.is-discover .lv-ed-models button { flex:1; border-radius:7px; height:36px; }
+.lv-viewer.is-discover .lv-ed-brush { width:100%; height:40px; padding:0; }
+.lv-viewer.is-discover .lv-ed-brush input { flex:1; }
+.lv-viewer.is-discover :is(.lv-ed-tool,.lv-ed-primary) { justify-content:center; height:40px; flex:auto; border:1px solid #ffffff1f; border-radius:9px; }
+.lv-viewer.is-discover .lv-ed-primary { flex-basis:100%; }
+.lv-viewer.is-discover .lv-ed-result { width:100%; margin-bottom:8px; overflow-wrap:anywhere; }
+.lv-compare-range { display:grid; grid-template-columns:1fr auto; gap:8px; margin:12px 0 14px; color:#bac3cd; font-size:13px; }
+.lv-compare-range input { grid-column:span 2; width:100%; }
+.lv-compare,.lv-before { position:absolute; inset:0; pointer-events:none; }
+.lv-split { position:absolute; height:100%; width:2px; margin-left:-1px; background:#fff; box-shadow:0 0 7px #0008; pointer-events:auto; }
+.lv-split:after { content:'↔'; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); background:#f6f5f1; color:#101215; height:34px; width:34px; border-radius:50%; display:grid; place-items:center; font-size:20px; pointer-events:none; }
+.lv-split:focus-within:after { outline:2px solid #6eb4ff; }
+.lv-split input { appearance:none; opacity:0; position:absolute; top:0; bottom:0; left:-21px; width:44px; height:100%; touch-action:none; cursor:ew-resize; }
+@media(max-width:759px){
+ .lv-viewer.is-discover:not(.is-edit) .lv-vt { justify-content:space-between; gap:2px; padding-inline:5px; }
+ .lv-viewer.is-discover:not(.is-edit) .lv-nm { display:none; }
+ .lv-viewer.is-discover .lv-vt .lv-vsep { display:none; }
+ .lv-viewer.is-discover .lv-vt .lv-vb { width:min(11.5vw,42px); height:42px; }
+}
+@media(max-width:790px) and (orientation:portrait){
+ .lv-viewer.is-discover.is-edit .lv-vt { height:56px; padding:0 10px; }
+ .lv-viewer.is-discover .lv-editor { top:auto; width:100%; height:min(39dvh,315px); padding:10px 14px max(16px,env(safe-area-inset-bottom)); border-left:0; border-top:1px solid #ffffff1c; }
+ .lv-viewer.is-discover .lv-editor h2 { display:none; }
+ .lv-viewer.is-discover .lv-ed-row { gap:5px; }
+}
+@media(max-height:500px) and (orientation:landscape){
+ .lv-viewer.is-discover.is-edit .lv-vt { height:52px; }
+ .lv-viewer.is-discover .lv-editor { top:52px; padding:14px 16px; }
+}
+@media(prefers-reduced-motion:reduce){.lv-viewer.is-discover .lv-editor{animation:none}}
+/* 光晕在画幅外延展。裁剪背景，避免触控聚焦时滚动整个对话框。 */
+dialog.lv-viewer.is-discover, .lv-viewer.is-discover .lv-base { overflow: clip; }

@@ -235,3 +235,25 @@ dialog.lv-viewer.is-gallery { color: #1b1815; --vb-hover: rgb(27 24 21 / 0.09); 
   .lv-menu { min-width: 220px; }
   .lv-vidbar { bottom: 150px; }
 }
+
+/* 畅游的查看模式将扩展命令放进更多操作，保留完整图像和胶片条。 */
+dialog.lv-viewer.is-discover .lv-discover-tools { background:#090b0e; height:76px; padding:0 clamp(18px,2.4vw,44px); }
+dialog.lv-viewer.is-discover .lv-discover-tools .lv-vb { display:flex; align-items:center; justify-content:center; gap:8px; font-size:13px; min-width:44px; width:auto; height:44px; padding-inline:13px; opacity:1; }
+dialog.lv-viewer.is-discover .lv-discover-tools .lv-nm { display:flex; align-items:center; gap:12px; }
+dialog.lv-viewer.is-discover .lv-discover-tools .lv-nm small { max-width:11vw; font:11px ui-monospace,monospace; }
+.lv-viewer.is-discover .lv-edit-sheet { top:68px; max-height:calc(100dvh - 88px); overflow:auto; }
+.lv-viewer.is-discover .lv-film { align-items:center; bottom:9px; gap:7px; }
+.lv-viewer.is-discover .lv-film button { width:49px; height:54px; }
+.lv-viewer.is-discover .lv-film button.on { outline-color:#faf7ee; }
+.lv-viewer.is-discover .lv-film button.lv-film-step { width:44px; height:44px; background:#ffffff0a; border:1px solid #fff3; opacity:1; display:grid; place-items:center; }
+.lv-film-step svg { width:17px; height:17px; }
+.lv-viewer.is-discover .lv-film button:hover { background-color:#ffffff20; }
+.lv-viewer.is-discover:not(.is-edit) .lv-base { background:#090b0e; }
+@media(max-width:759px){
+ dialog.lv-viewer.is-discover .lv-discover-tools { padding-inline:12px; gap:4px; }
+ dialog.lv-viewer.is-discover .lv-discover-tools .lv-vb { padding:0; }
+ dialog.lv-viewer.is-discover .lv-discover-tools .lv-nm { flex:1; margin:0; justify-content:center; }
+ dialog.lv-viewer.is-discover .lv-discover-tools .lv-nm small { display:none; }
+ dialog.lv-viewer.is-discover .lv-discover-tools .lv-nm b { font-size:12px; }
+ .lv-viewer.is-discover .lv-film button { width:43px; height:48px; }
+}

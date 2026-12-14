@@ -176,3 +176,16 @@ describe('打开过渡', () => {
     expect(to.y + t.ty + (to.h * t.scale) / 2).toBeCloseTo(from.y + from.h / 2);
   });
 });
+describe('畅游修复画布',()=>{
+  it('桌面预留 326 像素工具栏并在剩余空间等比居中',()=>{
+    const r=fitRect({w:6000,h:4000},VP,{studio:true});
+    expect(r.x*2+r.w).toBe(1114);
+    expect(r.y).toBeGreaterThan(66);
+    expect(r.w/r.h).toBeCloseTo(1.5);
+  });
+  it('窄屏竖图完整显示在工具面板上方',()=>{
+    const r=fitRect({w:1200,h:2600},{w:390,h:844},{studio:true});
+    expect(r.y).toBeGreaterThanOrEqual(56);
+    expect(r.y+r.h).toBeLessThanOrEqual(844-315);
+  });
+});

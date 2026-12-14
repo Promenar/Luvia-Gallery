@@ -7,7 +7,7 @@ export type { Statement } from './query-statements.ts';
 export type QueryTiming = { elapsedMs: number; queueMs: number; statementMs: number[]; failed: boolean };
 type TimingObserver = (timing: QueryTiming) => void;
 type Task = { id: number; statements: Statement[]; resolve: (rows: unknown[][]) => void; reject: (error: Error) => void;
-  timer?: NodeJS.Timeout; timing?: { start: number; queueMs: number; observe: TimingObserver } };
+  timer?: NodeJS.Timeout; timing?: { start: number; queueMs: number; observe: TimingObserver }; detach?: () => void };
 type Slot = { worker: Worker; task?: Task; dead: boolean };
 
 function notifyTiming(observe: TimingObserver, timing: QueryTiming): void {
@@ -27,7 +27,8 @@ export class QueryExecutor {
   private db: Database.Database;
   constructor(db: Database.Database) { this.db = db; registerLegacyFunctions(db); }
 
-  run(statements: Statement[], observe?: TimingObserver): Promise<unknown[][]> {
+  run(statements: Statement[], observe?: TimingObserver, signal?: AbortSignal): Promise<unknown[][]> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.closed) return Promise.reject(new Error('查询服务已关闭'));
     if (this.db.name === ':memory:') {
       const statementMs = observe ? [] : undefined;
@@ -40,7 +41,18 @@ export class QueryExecutor {
     if (this.queue.length >= 64) return Promise.reject(new Error('查询队列繁忙'));
     return new Promise((resolve, reject) => {
       const timing = observe ? { start: performance.now(), queueMs: 0, observe } : undefined;
-      this.queue.push({ id: ++this.nextId, statements, resolve, reject, timing });
+      const task: Task = { id: ++this.nextId, statements, resolve, reject, timing };
+      if (signal) {
+        const abort = () => {
+          const index = this.queue.indexOf(task);
+          if (index !== -1) this.queue.splice(index, 1);
+          // 已交给线程的有限批次自行结束，取消请求无需重建共享查询线程。
+          reject(signal.reason);
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        task.detach = () => signal.removeEventListener('abort', abort);
+      }
+      this.queue.push(task);
       this.pump();
     });
   }
@@ -52,6 +64,7 @@ export class QueryExecutor {
       const task = slot.task;
       if (!task || message.id !== task.id) return;
       clearTimeout(task.timer); slot.task = undefined;
+      task.detach?.();
       const failed = message.error || !message.rows;
       if (failed) task.reject(new Error('后台查询失败')); else task.resolve(message.rows!);
       report(task, failed, message.statementMs);
@@ -64,6 +77,7 @@ export class QueryExecutor {
       if (slot.task) {
         const task = slot.task;
         clearTimeout(task.timer); slot.task = undefined;
+        task.detach?.();
         task.reject(new Error('后台查询中断'));
         report(task, true);
       }
@@ -88,7 +102,10 @@ export class QueryExecutor {
   }
   async close(): Promise<void> {
     this.closed = true;
-    for (const task of this.queue.splice(0)) task.reject(new Error('查询服务已关闭'));
+    for (const task of this.queue.splice(0)) {
+      task.detach?.();
+      task.reject(new Error('查询服务已关闭'));
+    }
     await Promise.all(this.slots.map((slot) => slot.worker.terminate()));
     this.slots = [];
   }

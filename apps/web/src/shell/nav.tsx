@@ -1,7 +1,7 @@
-import { Album, Brush, Folder, Gauge, Heart, History, Image, Palette, type LucideIcon } from 'lucide-react';
+import { Album, Compass, Brush, Folder, Gauge, Heart, History, Image, Palette, type LucideIcon } from 'lucide-react';
 
 export interface NavItem {
-  to: '/' | '/photos' | '/folders' | '/albums' | '/favorites' | '/editor' | '/admin';
+  to: '/' | '/explore' | '/photos' | '/folders' | '/albums' | '/favorites' | '/editor' | '/admin';
   label: string;
   icon: LucideIcon;
   adminOnly?: boolean;
@@ -9,6 +9,7 @@ export interface NavItem {
 
 export const PRIMARY_NAV: NavItem[] = [
   { to: '/', label: '回忆', icon: History },
+  { to: '/explore', label: '畅游', icon: Compass },
   { to: '/photos', label: '照片', icon: Image },
   { to: '/folders', label: '文件夹', icon: Folder },
   { to: '/albums', label: '相册', icon: Album },

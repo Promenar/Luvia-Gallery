@@ -1,3 +1,4 @@
+import { grouped } from '@/pages/discover/windows';
 import { delay } from 'msw';
 import { http, HttpResponse } from 'msw/http';
 import type { AuthState, FolderListing, MediaDetail, TimelineBucket } from '@luvia/contracts';
@@ -129,6 +130,21 @@ export const coreHandlers = [
       years: [...years.entries()].sort((a, b) => b[0] - a[0]).map(([year, count]) => ({ year, count })),
       types: { image: list.filter((m) => m.mediaType === 'image').length, video: list.filter((m) => m.mediaType === 'video').length, audio: 0 },
     });
+  }),
+  http.get('/api/v2/media/resolve', ({ request }) => {
+    const path = new URL(request.url).searchParams.get('path');
+    const media = db.media.find(m => m.folder + '/' + m.name === path);
+    return media ? HttpResponse.json(pub(media)) : err(404, 'NOT_FOUND', '媒体不存在或不可访问');
+  }),
+  http.get('/api/v2/media/discover', ({ request }) => {
+    const sp = new URL(request.url).searchParams;
+    const type = sp.get('type') ?? 'all';
+    const position = Number(sp.get('position') ?? 0.5);
+    const items = db.media.filter(m => type === 'all' || m.mediaType === type);
+    const first = (Math.floor(position * items.length) + Number(sp.get('seed'))) % items.length;
+    const sample = [...items.slice(first), ...items.slice(0,first)].slice(0,288).map(pub);
+    const groups = grouped(sample, !['false','0'].includes(sp.get('pack') ?? '')).slice(0, Number(sp.get('limit') ?? 96));
+    return HttpResponse.json({ groups, position });
   }),
   http.get('/api/v2/media/random', ({ request }) => {
     const sp = new URL(request.url).searchParams;

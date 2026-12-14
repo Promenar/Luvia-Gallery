@@ -74,6 +74,24 @@ test('随机查询支持直接子目录、收藏文件夹与排除列表', () =>
   assert.equal(q.count, 24);
 });
 
+test('探索窗口契约解析 URL 参数并拒绝超出采样预算的输入', () => {
+  const { query, response } = endpoints.discoverMedia;
+  assert.deepEqual(query.parse({ type: 'audio', seed: '2147483647', position: '0.125', limit: '96', pack: '1' }), {
+    type: 'audio', seed: 2147483647, position: 0.125, limit: 96, pack: true,
+  });
+  const valid = { type: 'all', seed: '0', position: '0', limit: '1', pack: 'false' };
+  assert.equal(query.safeParse(valid).success, true);
+  for (const invalid of [
+    { type: 'text' }, { seed: '' }, { seed: '-1' }, { seed: '2147483648' }, { seed: '0.5' },
+    { position: '' }, { position: '-0.01' }, { position: '1.01' },
+    { limit: '0' }, { limit: '97' }, { pack: 'yes' },
+  ]) {
+    assert.equal(query.safeParse({ ...valid, ...invalid }).success, false);
+  }
+  assert.deepEqual(response.parse({ groups: [], position: 1 }), { groups: [], position: 1 });
+  assert.equal(response.safeParse({ groups: [{ items: [] }], position: 0 }).success, false);
+});
+
 test('壁纸设置默认值与媒体库创建参数', () => {
   assert.deepEqual(WallpaperConfig.parse({}), { source: 'library', folder: null, intervalSec: 30, landscapeOnly: true, includeVideos: false });
   assert.equal(CreateLibraryBody.parse({ name: 'Videos', root: '/media/videos' }).enabled, true);

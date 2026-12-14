@@ -1,6 +1,6 @@
 import { Suspense, useEffect } from 'react';
-import { Link, Outlet, useCanGoBack, useRouter, useRouterState } from '@tanstack/react-router';
-import { ArrowLeft, ArrowUp, BookOpen, Moon, Search, Sparkles, Sun } from 'lucide-react';
+import { Link, Outlet, useRouterState } from '@tanstack/react-router';
+import { BookOpen, Moon, Search, Sparkles, Sun } from 'lucide-react';
 import { create } from 'zustand';
 import { cn } from '@/lib/cn';
 import { startEvents, stopEvents } from '@/lib/events';
@@ -14,7 +14,6 @@ import { AmbientBackdrop } from './AmbientBackdrop';
 import { CommandPalette, useCommandPalette } from './CommandPalette';
 import { ADMIN_NAV, AppearanceIcon, EDITOR_NAV, PRIMARY_NAV, type NavItem } from './nav';
 import { thumbMemory } from '@/components/media/thumb-memory';
-import { parentPath } from '@/pages/folders/paths';
 
 /** 外观面板开关（右侧抽屉，不是独立页面）。 */
 export const useStudio = create<{ open: boolean; setOpen: (v: boolean) => void }>((set) => ({
@@ -80,9 +79,6 @@ function CatalogItem({ item, active, indexLabel }: { item: NavItem; active: bool
 export function AppShell() {
   const location = useRouterState({ select: (s) => s.location });
   const { pathname } = location;
-  const router = useRouter();
-  const canGoBack = useCanGoBack();
-  const folderPath = typeof location.search.path === 'string' ? location.search.path : '';
   const isAdmin = useIsAdmin();
   const user = useUser();
   const siteName = useAuthState().data?.siteName ?? 'Luvia';
@@ -100,6 +96,13 @@ export function AppShell() {
 
   useEffect(() => { startEvents(); return stopEvents; }, []);
   useEffect(() => () => { thumbMemory.clear(); }, [user?.id]);
+
+  if (pathname === '/explore' || pathname === '/folders') {
+    return <>
+      <Suspense fallback={<div className="fixed inset-0 bg-[#090c11]" />}><Outlet /></Suspense>
+      {viewerOpen && <Viewer />}
+    </>;
+  }
 
   const dockIconBtn = 'group relative grid size-[40px] place-items-center rounded-full text-muted transition-colors hover:bg-accent-soft hover:text-fg disabled:pointer-events-none disabled:opacity-35';
 
@@ -130,31 +133,6 @@ export function AppShell() {
 
           {isAdmin && <DockOrb item={EDITOR_NAV} active={isActive(pathname, EDITOR_NAV.to)} />}
           {isAdmin && <DockOrb item={ADMIN_NAV} active={isActive(pathname, ADMIN_NAV.to)} />}
-
-          {pathname === '/folders' && (
-            <>
-              <button
-                type="button"
-                aria-label="上一级文件夹"
-                title="上一级文件夹"
-                className={dockIconBtn}
-                disabled={!folderPath}
-                onClick={() => void router.navigate({ to: '/folders', search: { path: parentPath(folderPath) } })}
-              >
-                <ArrowUp className="size-[17px]" strokeWidth={1.7} />
-              </button>
-              <button
-                type="button"
-                aria-label="返回上一页"
-                title="返回上一页"
-                className={dockIconBtn}
-                disabled={!canGoBack}
-                onClick={() => router.history.back()}
-              >
-                <ArrowLeft className="size-[17px]" strokeWidth={1.7} />
-              </button>
-            </>
-          )}
 
           <div className="mt-1 flex flex-col items-center gap-1 border-t border-line pt-2">
             <button type="button" aria-label="切换皮肤" onClick={toggleSkin} className={dockIconBtn}>
@@ -216,29 +194,6 @@ export function AppShell() {
               <CatalogItem item={EDITOR_NAV} active={isActive(pathname, EDITOR_NAV.to)} />
               <CatalogItem item={ADMIN_NAV} active={isActive(pathname, ADMIN_NAV.to)} />
             </>
-          )}
-
-          {pathname === '/folders' && (
-            <div className="mt-3 flex gap-1.5 px-1">
-              <button
-                type="button"
-                aria-label="上一级文件夹"
-                disabled={!folderPath}
-                onClick={() => void router.navigate({ to: '/folders', search: { path: parentPath(folderPath) } })}
-                className="flex h-8 flex-1 items-center justify-center gap-1 rounded-[var(--r2)] border border-line text-[12px] text-fg-2 hover:bg-accent-soft hover:text-fg disabled:opacity-35"
-              >
-                <ArrowUp className="size-3.5" />上一级
-              </button>
-              <button
-                type="button"
-                aria-label="返回上一页"
-                disabled={!canGoBack}
-                onClick={() => router.history.back()}
-                className="flex h-8 flex-1 items-center justify-center gap-1 rounded-[var(--r2)] border border-line text-[12px] text-fg-2 hover:bg-accent-soft hover:text-fg disabled:opacity-35"
-              >
-                <ArrowLeft className="size-3.5" />返回
-              </button>
-            </div>
           )}
 
           <div className="mt-auto grid gap-1 border-t border-line pt-3">

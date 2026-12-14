@@ -40,6 +40,7 @@ export type EditorDockProps = {
   /** 结果动作的文案与图标（查看器为保存副本，独立页为导入媒体库）。 */
   resultActionLabel?: string;
   resultActionIcon?: ReactNode;
+  heading?: ReactNode;
   unsavedText?: string;
   savedText?: string;
   writeAvailable: boolean;
@@ -63,6 +64,7 @@ export function EditorDock(props: EditorDockProps) {
 
   return (
     <div className="lv-editor" role="toolbar" aria-label="图像修复工具栏">
+      {props.heading}
       {(busy || done) && (
         <div className={cn('lv-ed-progress', indeterminate && 'indeterminate')}
           role={busy ? 'progressbar' : undefined} aria-label={busy ? stage : undefined}

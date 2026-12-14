@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Copy, AudioLines, Bookmark, Crosshair, FolderOpen, Ellipsis } from 'lucide-react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@tanstack/react-query';
 import { mediaUrls, type EditorJob, type EditorModelId, type MediaItem } from '@luvia/contracts';
@@ -129,9 +130,22 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
     void call('mediaDetail', { params: { id: item.id } }).then(updateViewerMedia).catch(() => {});
   }, [item.id]);
   const isVideo = item.mediaType === 'video';
+  const audio = item.mediaType === 'audio';
+  const isImage = item.mediaType === 'image';
+  const source = options.discover;
+  const [split, setSplit] = useState(50);
+  const [, refreshStash] = useState(0);
+  const saved = source?.saved(item);
+  const audioRef = useRef<HTMLAudioElement>(null);
   const imgFailed = failedId === item.id;
   const canDelete = isAdmin && !!item.source;
-  const canEdit = !isVideo || canDelete;
+  const canEdit = isImage || canDelete;
+  const stashCurrent = () => {
+    if (!source) return;
+    source.stash(item);
+    refreshStash(n => n + 1);
+    say(saved ? '已移出暂存' : '已暂存');
+  };
   const {
     job: editorJob, create: createEditorJob, cancel: cancelEditorJob, reset: resetEditorJob,
     saveCopy: saveEditorCopy, replaceOriginal: replaceEditorOriginal, createPending: editorPending, createError: editorCreateError, queryError: editorQueryError,
@@ -139,11 +153,19 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
   } = editor;
   const { base: continuedFrom, begin: beginContinuation, back: backFromContinuation, reset: resetContinuation } =
     useRepairContinuation(editorJob, editor.restore);
-  const canRepair = isAdmin && !isVideo && availableModels.length > 0;
+  const canRepair = isAdmin && isImage && availableModels.length > 0;
   const activeModel = models.find((model) => model.id === editorModel) ?? null;
   const maskLimit = capsQuery.data?.mask ?? null;
   const modelTooLarge = !!(activeModel?.maxPixels && item.width && item.height && item.width * item.height > activeModel.maxPixels);
   const resultUrl = !adjustBase && editorJob?.status === 'succeeded' ? editorJob.resultUrl : null;
+  const compare = source && editorOpen && resultUrl && !continuedFrom ? { value: split, change: setSplit } : undefined;
+  useLayoutEffect(() => {
+    setSplit(50);
+    // 生成完成后原按钮会被卸载，键盘焦点须留在查看器内。
+    if (editorOpen && !saveOpen && document.activeElement === document.body) {
+      dialogRef.current?.focus({ preventScroll: true });
+    }
+  }, [resultUrl, editorOpen, saveOpen]);
   const autoModel = models.find((model) => model.id === 'slbr' && model.available && model.features.includes('detect'));
   const canAuto = !!item.source && !!item.width && !!item.height && !!autoModel &&
     (!autoModel.maxPixels || item.width * item.height <= autoModel.maxPixels);
@@ -193,7 +215,7 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
     ? { w: item.width, h: item.height }
     : measured?.id === item.id ? { w: measured.w, h: measured.h } : { w: 1600, h: 1200 };
   const dims = rotatedSize(base.w, base.h, rotation);
-  const rect = useMemo(() => fitRect(dims, vp, { info }), [dims.w, dims.h, vp, info]);
+  const rect = useMemo(() => fitRect(dims, vp, { info, studio: !!source && editorOpen, discover: !!source }), [dims.w, dims.h, vp, info, source, editorOpen]);
   const ctx: ZoomCtx = useMemo(() => ({ rect, viewport: vp, mediaW: dims.w, max: maxZoom(rect, dims.w) }), [rect, vp, dims.w]);
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
@@ -262,8 +284,10 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
     if (ui.closing) return;
     activeMedia.video?.pause();
     ui.set({ closing: true, menu: null, slideshow: 'off', idle: false, view: FIT_VIEW, animate: false });
-    const origin = useViewer.getState().options.originEl ?? null;
+    const session = useViewer.getState().options;
+    const origin = session.originEl ?? null;
     const finish = () => {
+      if (useViewer.getState().options !== session) return;
       dialogRef.current?.close();
       useViewer.getState().close();
       if (origin?.isConnected) origin.focus({ preventScroll: true });
@@ -295,8 +319,14 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
 
   // ---------- 浏览顺序与续页 ----------
   const pendingRef = useRef(false);
-  const loadingRef = useRef(false);
+  const loadingRef = useRef<AbortController | null>(null);
   const exhaustedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    exhaustedRef.current = false;
+    pendingRef.current = false;
+    return () => { loadingRef.current?.abort(); loadingRef.current = null; };
+  }, [options]);
 
   const canLoadMore = () => {
     const s = useViewer.getState().scope;
@@ -316,28 +346,36 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
   const loadMore = useCallback(async () => {
     const s = useViewer.getState().scope;
     if (!s || loadingRef.current) return;
-    loadingRef.current = true;
+    const session = useViewer.getState().options;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const active = () => !signal.aborted && useViewer.getState().options === session;
+    loadingRef.current = controller;
     try {
       if (s.random) {
         type RQ = NonNullable<CallOptions<'randomMedia'>['query']>;
         const base = s.random as RQ;
         const ex = excludeIds(s.items, 500);
-        let got = dedupe(s.items.slice(-500), (await call('randomMedia', { query: { ...base, count: 24, exclude: ex } })).items);
+        let got = dedupe(s.items.slice(-500), (await call('randomMedia', { signal, query: { ...base, count: 24, exclude: ex } })).items);
+        if (!active()) return;
         if (!got.length) {
           // 范围内的媒体都已播过：放开排除，只避开最近几项
-          got = dedupe(s.items.slice(-10), (await call('randomMedia', { query: { ...base, count: 24 } })).items);
+          got = dedupe(s.items.slice(-10), (await call('randomMedia', { signal, query: { ...base, count: 24 } })).items);
         }
+        if (!active()) return;
         if (!got.length) exhaustedRef.current = true;
-        else useViewer.getState().appendItems(got, s.nextCursor ?? null);
+        else useViewer.getState().appendItems(got, s.nextCursor ?? null, session);
       } else if (s.query && s.nextCursor) {
-        const page = await call('listMedia', { query: { ...s.query, cursor: s.nextCursor } });
-        useViewer.getState().appendItems(dedupe(s.items, page.items), page.nextCursor);
+        const page = await call('listMedia', { signal, query: { ...s.query, cursor: s.nextCursor } });
+        useViewer.getState().appendItems(dedupe(s.items, page.items), page.nextCursor, session);
       }
     } catch (e) {
+      if (!active()) return;
       say(`后续内容加载失败：${errText(e)}。稍后翻页会自动重试`);
       pendingRef.current = false;
     } finally {
-      loadingRef.current = false;
+      if (!active()) return;
+      loadingRef.current = null;
       if (pendingRef.current && !canLoadMore()) {
         // 加载完毕但没有新项：按到头处理
         pendingRef.current = false;
@@ -360,7 +398,7 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
   // 接近已加载末尾时预取
   useEffect(() => {
     if (order.length && shouldLoadMore(pos, order.length) && canLoadMore()) void loadMore();
-  }, [pos, order.length, loadMore]);
+  }, [pos, order.length, loadMore, options]);
 
   const stopSlideshow = useCallback(() => {
     useViewerUi.getState().set({ slideshow: 'off', idle: false });
@@ -430,6 +468,12 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
   }, [startSlideshow, resumeSlideshow, pauseSlideshow]);
 
   // 图片停留计时：由顶部进度条的 Web Animation 驱动，暂停即暂停动画
+  useEffect(() => {
+    const player = audioRef.current;
+    if (!player) return;
+    if (slideshow === 'paused') player.pause();
+    else if (slideshow === 'playing') void player.play().catch(() => say('请点按播放'));
+  }, [slideshow, item.id]);
   const ssOn = slideshow !== 'off';
   const intervalSec = prefs.slideshow.intervalSec;
   const animRef = useRef<Animation | null>(null);
@@ -437,13 +481,13 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
     const bar = barRef.current;
     if (!bar) return;
     bar.style.width = '0%';
-    if (!ssOn || isVideo) return;
+    if (!ssOn || !isImage) return;
     const a = bar.animate([{ width: '0%' }, { width: '100%' }], { duration: intervalSec * 1000, easing: 'linear', fill: 'forwards' });
     a.onfinish = () => advanceRef.current(1, true);
     if (useViewerUi.getState().slideshow === 'paused') a.pause();
     animRef.current = a;
     return () => { a.onfinish = null; a.cancel(); animRef.current = null; };
-  }, [ssOn, item.id, intervalSec, isVideo]);
+  }, [ssOn, item.id, intervalSec, isImage]);
   useEffect(() => {
     const a = animRef.current;
     if (!a) return;
@@ -536,9 +580,11 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
   }, []);
 
   const openFolder = useCallback((path: string) => {
-    void navigate({ to: '/folders', search: { path } });
+    const current = itemRef.current;
     requestClose(false);
-  }, [navigate, requestClose]);
+    if (source && path === current.folder) source.reveal(current);
+    else void navigate({ to: '/folders', search: { path, target: path === current.folder ? current.id : undefined } });
+  }, [navigate, requestClose, source]);
 
   const closeMenu = useCallback((restoreFocus: boolean) => {
     useViewerUi.getState().set({ menu: null });
@@ -662,6 +708,14 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
     resetEditorJob();
   }, [canRepair, resetEditorJob]);
 
+  const openedFrom = useRef<typeof source>(undefined);
+  useEffect(() => {
+    if (!source?.edit || openedFrom.current === source || capsQuery.isPending) return;
+    openedFrom.current = source;
+    if (canRepair) openEditor();
+    else say('当前图片或修复服务不可用');
+  }, [source, capsQuery.isPending, canRepair, openEditor]);
+
   const closeEditor = useCallback(() => {
     if (editorPending) { say('正在提交修复作业，请稍候'); return; }
     if (editorJob?.status === 'queued' || editorJob?.status === 'running') void cancelEditorJob();
@@ -780,7 +834,7 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
       else requestClose();
       return;
     }
-    if (ui.closing || t.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (ui.closing || t.closest('audio, input, textarea, select, [contenteditable="true"]')) return;
     if ((e.metaKey || e.ctrlKey) && (k === 'c' || k === 'C')) {
       if (window.getSelection()?.toString()) return; // 选中了信息栏文字时保留原生复制
       e.preventDefault();
@@ -813,13 +867,13 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
       case '0': zoomToLevel(c, 1); return;
       case '1': zoomToLevel(c, oneToOneZoom(c.rect, c.mediaW)); return;
       case 'i': case 'I': toggleInfo(); return;
-      case 'f': case 'F': void toggleFavorite(); return;
-      case 'r': case 'R': if (!isVideo) rotate(); return;
+      case 'f': case 'F': if (source) stashCurrent(); else void toggleFavorite(); return;
+      case 'r': case 'R': if (isImage) rotate(); return;
     }
   };
 
   // ---------- 渲染 ----------
-  const backdrop = prefs.theme.viewerBackdrop;
+  const backdrop = source ? undefined : prefs.theme.viewerBackdrop;
   const hasMore = canLoadMore();
   const counter = counterText(pos, order.length || items.length, scope.total, hasMore);
   const placeholder = thumbhashUrl(item);
@@ -827,6 +881,7 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
   const playLabel = slideshow === 'off' ? '幻灯片播放' : slideshow === 'paused' ? '继续幻灯片' : '暂停幻灯片';
   const cls = [
     'lv-viewer',
+    source && 'is-discover',
     backdrop === 'ambient' && 'is-amb',
     backdrop === 'theme' && 'is-thm',
     backdrop === 'gallery' && 'is-gallery',
@@ -844,11 +899,20 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
     <dialog
       ref={dialogRef}
       className={cls}
-      aria-label={`查看${isVideo ? '视频' : '照片'}：${item.name}`}
+      aria-label={`查看${isVideo ? '视频' : audio ? '音频' : '照片'}：${item.name}`}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       onKeyUp={(event) => { if (editorOpen && !saveOpen && event.key === ' ') setComparing(false); }}
-      onCancel={(e) => { e.preventDefault(); requestClose(); }}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (saveOpen) {
+          if (!savePending) { setSaveOpen(false); setSaveError(null); }
+        } else if (deleteOpen) {
+          if (!deletePending) { setDeleteOpen(false); setDeleteError(null); }
+        } else if (editorOpen) closeEditor();
+        else if (mobileEditOpen) setMobileEditOpen(false);
+        else requestClose();
+      }}
       onPointerDownCapture={(e) => {
         if (useViewerUi.getState().menu && !(e.target as HTMLElement).closest('.lv-menu')) closeMenu(false);
         if (mobileEditOpen && !(e.target as HTMLElement).closest('.lv-edit-sheet, .lv-edit-trigger')) setMobileEditOpen(false);
@@ -858,7 +922,16 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
         <div className="lv-bd" style={{ backgroundImage: bdImage || undefined }} />
       </div>
 
-      <Stage
+      {audio ? (
+        <div className="lv-audio">
+          <AudioLines size={86} strokeWidth={1} />
+          <strong>{item.name}</strong>
+          <audio key={item.id} controls autoPlay ref={audioRef} src={mediaUrls.original(item.id)}
+            onError={() => say('无法播放此音频，可下载原文件')}
+            onEnded={() => { if (useViewerUi.getState().slideshow === 'playing') advance(1, true); }} />
+        </div>
+      ) : <Stage
+        split={compare}
         item={item}
         ctx={ctx}
         frameRef={frameRef}
@@ -886,7 +959,7 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
         onDismiss={!editorOpen ? () => requestClose() : undefined}
         onMenu={openMenu}
         onVideoEnded={() => { if (useViewerUi.getState().slideshow === 'playing') advance(1, true); }}
-      />
+      />}
 
       <div ref={chromeRef} className="lv-chrome">
         <div className="lv-prog" aria-hidden><i ref={barRef} /></div>
@@ -898,6 +971,29 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
               <b>{item.name}</b>
               <small>修复编辑</small>
             </div>
+          </div>
+        ) : source ? (
+          <div className="lv-vt lv-discover-tools">
+            <button type="button" className="lv-vb" aria-label="原位返回" onClick={() => requestClose()}>
+              <ArrowLeft />{!mobile && '返回'}
+            </button>
+            <div className="lv-nm"><b>{item.name}</b><small title={'#' + item.id}>#{item.id}</small></div>
+            <button className="lv-vb" type="button" aria-label="在文件夹中显示" onClick={() => openFolder(item.folder)}>
+              <FolderOpen />{!mobile && '所在文件夹'}
+            </button>
+            {canRepair && <button type="button" className="lv-vb" aria-label="修复" onClick={openEditor}>
+              <Icon name="brush" />{!mobile && '修复'}
+            </button>}
+            <a className="lv-vb" href={mediaUrls.download(item.id)} download aria-label="下载原文件" title="下载原文件"><Icon name="download" /></a>
+            {!mobile && <>
+              <button type="button" className="lv-vb" aria-label="收藏" aria-pressed={item.favorite} onClick={() => void toggleFavorite()}>
+                <Icon name="heart" filled={item.favorite} />
+              </button>
+              <button className="lv-vb" type="button" aria-pressed={!!saved} aria-label={saved ? '移出暂存' : '暂存'} title={saved ? '移出暂存' : '暂存'}
+                onClick={stashCurrent}><Bookmark fill={saved ? 'currentColor' : 'none'} /></button>
+            </>}
+            <button type="button" className="lv-vb lv-edit-trigger" aria-label="更多操作" aria-expanded={mobileEditOpen}
+              onClick={() => setMobileEditOpen(value => !value)}><Ellipsis /></button>
           </div>
         ) : (
           <div className="lv-vt">
@@ -925,7 +1021,7 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
             >
               <Icon name="heart" filled={item.favorite} />
             </button>
-            {!mobile && !isVideo && (
+            {!mobile && isImage && (
               <>
                 <span className="lv-vsep" aria-hidden />
                 <button
@@ -995,14 +1091,24 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
           </div>
         )}
 
-        {mobile && mobileEditOpen && (
-          <div className="lv-edit-sheet" role="menu" aria-label="编辑">
-            {!isVideo && (
+        {(mobile || source) && mobileEditOpen && (
+          <div className="lv-edit-sheet" role="menu" aria-label={source ? "更多操作" : "编辑"}>
+            {source && <>
+              <button type="button" role="menuitem" onClick={() => { requestClose(false); source.locate(item); }}><Crosshair />跳到画布</button>
+              <button type="button" role="menuitem" onClick={() => { setMobileEditOpen(false); void copyText(item.folder + '/' + item.name, '已复制文件路径'); }}><Copy />复制文件路径</button>
+              <button type="button" role="menuitem" onClick={() => { setMobileEditOpen(false); toggleInfo(); }}><Icon name="info" />信息</button>
+              {mobile && <>
+                <button type="button" role="menuitem" onClick={() => { setMobileEditOpen(false); stashCurrent(); }}><Bookmark />{saved ? '移出暂存' : '暂存'}</button>
+                <button type="button" role="menuitem" onClick={() => { setMobileEditOpen(false); void toggleFavorite(); }}><Icon name="heart" />{item.favorite ? '取消收藏' : '收藏'}</button>
+              </>}
+              <button type="button" role="menuitem" onClick={() => { setMobileEditOpen(false); toggleSlideshow(); }}><Icon name="play" />{playLabel}</button>
+            </>}
+            {isImage && (
               <button type="button" role="menuitem" onClick={() => { setMobileEditOpen(false); rotate(); }}>
                 <Icon name="rotate" />旋转 90°
               </button>
             )}
-            {canRepair && (
+            {!source && canRepair && (
               <button type="button" role="menuitem" onClick={() => { setMobileEditOpen(false); openEditor(); }}>
                 <Icon name="brush" />修复
               </button>
@@ -1024,13 +1130,23 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
 
         {isVideo && <VideoControls item={item} />}
 
+        {(!source || ssOn) && <>
         <button type="button" className="lv-vn l" aria-label="上一项" onClick={() => advance(-1)}><Icon name="prev" /></button>
         <button type="button" className="lv-vn r" aria-label="下一项" onClick={() => advance(1)}><Icon name="next" /></button>
+
+        </>}
 
         <InfoSheet item={item} open={info} onOpenFolder={openFolder} />
 
         {editorOpen && (
           <EditorDock
+            heading={source && <>
+              <h2>{compare ? '修复对比' : '图像修复'}</h2>
+              {compare && <label className="lv-compare-range">
+                <span>原图</span><span>修复后</span>
+                <input className="luvia-range" type="range" min={0} max={100} aria-label="原图与修复结果" value={split} onChange={e => setSplit(e.target.valueAsNumber)} />
+              </label>}
+            </>}
             models={models}
             model={editorModel}
             onModel={setEditorModel}
@@ -1074,10 +1190,11 @@ function ViewerDialog({ scope }: { scope: ViewerScope }) {
           // 桌面端给右下角缩放 HUD 与信息栏让位，避免胶片条与其重叠
           viewportW={vp.w < MOBILE_BREAKPOINT ? vp.w : vp.w - (info ? 362 : 0) - 440}
           onPick={goPos}
+          onStep={source ? advance : undefined}
         />
 
-        {!isVideo && !imgFailed && <Minimap item={item} ctx={ctx} rotation={rotation} />}
-        {!imgFailed && <ZoomHud ctx={ctx} />}
+        {isImage && !imgFailed && <Minimap item={item} ctx={ctx} rotation={rotation} />}
+        {!audio && !imgFailed && (!source || zoomed) && <ZoomHud ctx={ctx} />}
 
         <div className="lv-sspill" role="group" aria-label="幻灯片控制">
           <div className="ssl"><b title={scope.label}>{scope.label}</b><small>{counter}</small></div>

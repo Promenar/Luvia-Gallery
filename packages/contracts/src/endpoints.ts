@@ -42,6 +42,8 @@ export const endpoints = {
   buckets: d({ method: 'GET', path: '/api/v2/media/buckets', auth: 'user', query: M.MediaListQuery, response: M.TimelineBuckets }),
   facets: d({ method: 'GET', path: '/api/v2/media/facets', auth: 'user', query: M.MediaListQuery, response: M.MediaFacets }),
   randomMedia: d({ method: 'GET', path: '/api/v2/media/random', auth: 'user', query: M.RandomQuery, response: M.MediaItems }),
+  discoverMedia: d({ method: 'GET', path: '/api/v2/media/discover', auth: 'user', query: M.DiscoverQuery, response: M.DiscoverWindow }),
+  resolveMedia: d({ method: 'GET', path: '/api/v2/media/resolve', auth: 'user', query: M.ResolveMediaQuery, response: M.MediaItem }),
   mediaDetail: d({ method: 'GET', path: '/api/v2/media/:id', auth: 'user', response: M.MediaDetail }),
   mediaDimensions: d({ method: 'POST', path: '/api/v2/media/dimensions', auth: 'user', body: M.DimensionsRequest, response: M.MediaDimensions }),
   setFavorite: d({ method: 'PUT', path: '/api/v2/media/favorite', auth: 'user', body: M.SetFavoriteBody, response: M.UpdatedCount }),

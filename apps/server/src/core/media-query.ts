@@ -1,8 +1,10 @@
 import type Database from 'better-sqlite3';
 import { randomInt } from 'node:crypto';
 import type { z } from 'zod';
-import { MediaFilter, MediaListQuery, RandomQuery, MediaItem } from '@luvia/contracts';
+import { MediaFilter, MediaListQuery, RandomQuery, MediaItem, type DiscoverQuery, type DiscoverWindow } from '@luvia/contracts';
+import { discoverAllowed, discoverGroups, discoverPresent, discoverScope, type DiscoverCandidate } from './media-discover.ts';
 import { QueryExecutor } from './query-executor.ts';
+import { pathAllowed } from './paths.ts';
 import { rowIdRange } from './rowid-range.ts';
 
 type Query = z.output<typeof MediaListQuery>;
@@ -15,6 +17,13 @@ type FileRow = {
   taken_at: number; taken_at_source: 'metadata' | 'filename' | 'mtime'; modified_at: number; cache_generation: number; favorite: number;
   thumbhash: string | null; thumb_version: number; thumb_ready: number; latitude: number | null; longitude: number | null;
   playability: 'direct' | 'transcode' | 'unsupported' | null; has_preview: number;
+};
+type DetailRow = FileRow & DiscoverCandidate & {
+  library_name: string; metadata_status: string;
+  make: string | null; model: string | null; lens: string | null; f_number: number | null;
+  exposure_time: number | null; iso: number | null; focal_length: number | null;
+  focal_length35: number | null; software: string | null; altitude: number | null;
+  codec: string | null; audio_codec: string | null; container: string | null; fps: number | null; bitrate: number | null;
 };
 type Cursor = { sort: Query['sort']; value: number | string; id: string };
 
@@ -110,7 +119,8 @@ const sorts = {
   size_desc: { column: 'size', direction: 'DESC', operator: '<', index: 'files_size_id' },
   name_asc: { column: 'name COLLATE NOCASE', direction: 'ASC', operator: '>', index: 'files_name_id' },
 } as const;
-const selectionFrom = (index?: string) => `SELECT f.rowid, f.*, EXISTS(SELECT 1 FROM favorites fv WHERE fv.user_id=? AND fv.item_type='file' AND fv.item_id=f.id) AS favorite FROM files f${index ? ` INDEXED BY ${index}` : ''}`;
+const selectItems = "SELECT f.rowid, f.*, EXISTS(SELECT 1 FROM favorites fv WHERE fv.user_id=? AND fv.item_type='file' AND fv.item_id=f.id) AS favorite";
+const selectionFrom = (index?: string) => `${selectItems} FROM files f${index ? ` INDEXED BY ${index}` : ''}`;
 const selection = selectionFrom();
 function parseCursor(value: string, sort: Query['sort']): Cursor {
   try {
@@ -133,6 +143,25 @@ export class MediaReader {
     const allowed = allowedClause(context.allowedPaths, params);
     const row = this.db.prepare(`${selection} WHERE f.id=? AND f.missing_at_ms IS NULL AND ${allowed} AND EXISTS(SELECT 1 FROM libraries library WHERE library.id=f.library_id AND library.enabled=1)`).get(context.id, id, ...params) as FileRow | undefined;
     return row ? item(row) : null;
+  }
+
+  resolve(path: string, context: Context) {
+    const libraryEnd = path.indexOf('/');
+    if (libraryEnd <= 0 || !pathAllowed(path, null)) return null;
+    const folder = path.slice(0, path.lastIndexOf('/'));
+    if (!pathAllowed(folder, context.allowedPaths)) return null;
+    const row = this.db.prepare(`${selection} WHERE f.library_id=? AND f.relative_path=? AND f.folder=? AND ${discoverPresent}`)
+      .get(context.id, path.slice(0, libraryEnd), path.slice(libraryEnd + 1), folder) as FileRow | undefined;
+    return row && (!context.ids || context.ids.includes(row.id)) ? item(row) : null;
+  }
+
+  detail(id: string, context: Context) {
+    if (context.ids && !context.ids.includes(id)) return null;
+    const row = this.db.prepare(`${selectItems}, l.name AS library_name FROM files f
+      JOIN libraries l ON l.id=f.library_id AND l.enabled=1 WHERE f.id=? AND f.missing_at_ms IS NULL`)
+      .get(context.id, id) as DetailRow | undefined;
+    if (!row || !discoverAllowed(row, discoverScope(context.allowedPaths), 'all')) return null;
+    return { item: item(row), row };
   }
 
   page(filter: Query, context: Context) {
@@ -275,6 +304,25 @@ export class MediaReader {
     const rows = get('>=', filter.count);
     if (rows.length < filter.count) rows.push(...get('<', filter.count - rows.length));
     return { items: rows.map(item) };
+  }
+
+  async discover(query: DiscoverQuery, context: Context, signal?: AbortSignal, refreshContext = () => context): Promise<DiscoverWindow> {
+    const groups = await discoverGroups(this.db, this.executor, query, discoverScope(context.allowedPaths), signal);
+    signal?.throwIfAborted();
+    const current = refreshContext();
+    if (!groups.length || current.id !== context.id) return { groups: [], position: query.position };
+    const scope = discoverScope(current.allowedPaths);
+    // 在最后一次有界查询里重查媒体状态，过滤取样期间的移动、缺失、停用和权限变更。
+    const rows = this.db.prepare(`${selectItems} FROM json_each(?) requested CROSS JOIN files f ON f.id=requested.value WHERE ${discoverPresent}`)
+      .all(current.id, JSON.stringify(groups.flatMap((group) => group.map((row) => row.id)))) as (FileRow & DiscoverCandidate)[];
+    const currentById = new Map(rows.filter((row) => discoverAllowed(row, scope, query.type)).map((row) => [row.id, row]));
+    const visible = groups.map((group) => ({
+      items: group.flatMap((candidate) => {
+        const row = currentById.get(candidate.id);
+        return row && row.folder === candidate.folder && row.media_type === candidate.media_type ? [item(row)] : [];
+      }),
+    })).filter(({ items }) => items.length > 0);
+    return { groups: visible, position: query.position };
   }
 
   async summary(filter: Query, context: Context) {

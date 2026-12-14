@@ -26,12 +26,13 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
  * 适合窗口的摆放矩形：顶部预留顶栏 66px、底部预留胶片条 104px，桌面左右各留 64px（手机 8px），
  * 信息侧栏打开时桌面再让出 362px。小图不放大超过原始像素。
  */
-export function fitRect(media: Size, viewport: Size, opts: { info?: boolean } = {}): Rect {
+export function fitRect(media: Size, viewport: Size, opts: { info?: boolean; studio?: boolean; discover?: boolean } = {}): Rect {
   const mobile = viewport.w < MOBILE_BREAKPOINT;
-  const pad = mobile ? 8 : 64;
-  const side = opts.info && !mobile ? 362 : 0;
-  const top = 66;
-  const bottom = 104;
+  const stacked = viewport.w <= 790 && viewport.h >= viewport.w;
+  const pad = opts.studio ? (stacked ? 10 : 24) : mobile ? (opts.discover ? 0 : 8) : 64;
+  const side = opts.studio ? (stacked ? 0 : 326) : opts.info && !mobile ? 362 : 0;
+  const top = opts.studio ? (stacked ? 66 : viewport.h <= 500 ? 60 : 90) : opts.discover ? 76 : 66;
+  const bottom = opts.studio ? (stacked ? Math.min(viewport.h * .39, 315) + 10 : 24) : opts.discover ? 96 : 104;
   const aw = Math.max(1, viewport.w - pad * 2 - side);
   const ah = Math.max(1, viewport.h - top - bottom);
   const mw = Math.max(1, media.w);

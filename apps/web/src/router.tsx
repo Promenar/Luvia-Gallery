@@ -9,7 +9,7 @@ import { LoginPage, SetupPage } from '@/pages/auth/AuthPages';
 
 const MemoriesPage = lazy(() => import('@/pages/memories/MemoriesPage'));
 const PhotosPage = lazy(() => import('@/pages/photos/PhotosPage'));
-const FoldersPage = lazy(() => import('@/pages/folders/FoldersPage'));
+const DiscoverPage = lazy(() => import('@/pages/discover/DiscoverPage'));
 const FavoritesPage = lazy(() => import('@/pages/favorites/FavoritesPage'));
 const AlbumsPage = lazy(() => import('@/pages/albums/AlbumsPage'));
 const AlbumPage = lazy(() => import('@/pages/albums/AlbumPage'));
@@ -35,8 +35,9 @@ const indexRoute = createRoute({ getParentRoute: () => appRoute, path: '/', comp
 export const photosSearch = z.object({ q: z.string().optional(), type: z.enum(['image', 'video']).optional() });
 const photosRoute = createRoute({ getParentRoute: () => appRoute, path: '/photos', validateSearch: photosSearch, component: PhotosPage });
 /** path 为虚拟文件夹路径（`<libraryId>/<相对目录>`）；省略时列出各媒体库根。 */
-export const foldersSearch = z.object({ path: z.string().optional() });
-const foldersRoute = createRoute({ getParentRoute: () => appRoute, path: '/folders', validateSearch: foldersSearch, component: FoldersPage });
+export const foldersSearch = z.object({ path: z.string().optional(), target: z.string().optional() });
+const exploreRoute = createRoute({ getParentRoute: () => appRoute, path: '/explore', validateSearch: z.object({ focus: z.string().optional() }), component: DiscoverPage });
+const foldersRoute = createRoute({ getParentRoute: () => appRoute, path: '/folders', validateSearch: foldersSearch, component: DiscoverPage });
 export const favoritesSearch = z.object({ tab: z.enum(['media', 'folders']).optional() });
 const favoritesRoute = createRoute({ getParentRoute: () => appRoute, path: '/favorites', validateSearch: favoritesSearch, component: FavoritesPage });
 const albumsRoute = createRoute({ getParentRoute: () => appRoute, path: '/albums', component: AlbumsPage });
@@ -70,7 +71,7 @@ const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login'
 const setupRoute = createRoute({ getParentRoute: () => rootRoute, path: '/setup', component: SetupPage });
 
 const routeTree = rootRoute.addChildren([
-  appRoute.addChildren([indexRoute, photosRoute, foldersRoute, favoritesRoute, albumsRoute, albumRoute, editorRoute, adminRoute]),
+  appRoute.addChildren([indexRoute, exploreRoute, photosRoute, foldersRoute, favoritesRoute, albumsRoute, albumRoute, editorRoute, adminRoute]),
   loginRoute,
   setupRoute,
 ]);
